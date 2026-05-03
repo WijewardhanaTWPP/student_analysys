@@ -16,6 +16,7 @@ import numpy.core as np_core
 import onnxruntime as ort
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from final_score_rules import estimate_final_score_details
 
 sys.modules.setdefault("numpy._core", np_core)
 
@@ -126,19 +127,30 @@ def clamp(value: float, minimum: float, maximum: float) -> float:
     return min(maximum, max(minimum, value))
 
 
-def derive_risk(probability: float) -> dict[str, float | bool | str]:
-    risk_probability = round(clamp(float(probability), 0.0, 1.0), 4)
+def normalize_model_version(raw_value: str | None, fallback: str = "unknown-model") -> str:
+    candidate = (raw_value or fallback).strip() or fallback
+    return candidate[:50]
 
+
+def derive_risk_from_predicted_final_score(predicted_final_score: float) -> dict[str, float | bool | str]:
+    normalized_score = round(clamp(float(predicted_final_score), 0.0, 100.0), 2)
     predicted_risk_label = "Low"
-    if risk_probability >= 0.65:
+    risk_probability = 0.12
+
+    if normalized_score < 50:
         predicted_risk_label = "High"
-    elif risk_probability >= 0.35:
+        risk_probability = 0.7 + ((50.0 - normalized_score) / 50.0) * 0.3
+    elif normalized_score < 69:
         predicted_risk_label = "Medium"
+        risk_probability = 0.35 + ((69.0 - normalized_score) / 19.0) * 0.34
+    else:
+        predicted_risk_label = "Low"
+        risk_probability = 0.05 + ((100.0 - normalized_score) / 31.0) * 0.29
 
     return {
         "predicted_risk_label": predicted_risk_label,
-        "risk_probability": risk_probability,
-        "at_risk_prediction": risk_probability >= 0.5,
+        "risk_probability": round(clamp(risk_probability, 0.0, 1.0), 4),
+        "at_risk_prediction": normalized_score < 69,
     }
 
 
@@ -293,24 +305,19 @@ def health() -> dict[str, str | list[str]]:
 
 @app.post("/predict")
 def predict(payload: PredictionRequest) -> dict[str, float | bool | str]:
-    if load_error or model_session is None or model_input_name is None:
-        raise HTTPException(
-            status_code=503,
-            detail=load_error
-            or "Model artifacts are not loaded. Check the .onnx and scaler files.",
-        )
-
-    feature_array = build_feature_array(payload)
-    scaled_features = scale_features(feature_array)
-    at_risk_probability = run_inference(scaled_features)
-    risk_details = derive_risk(at_risk_probability)
+    final_score_details = estimate_final_score_details(payload)
+    risk_details = derive_risk_from_predicted_final_score(final_score_details.predicted_final_score)
 
     return {
         **risk_details,
+        "predicted_final_score": final_score_details.predicted_final_score,
         "anomaly_flag": payload.attendance_pct < 50 or payload.midterm_score < 35,
         "explanation": (
-            "Predicted using the ONNX at-risk classifier "
-            "(target: Total_Score < 65)."
+            "Risk derived from predicted final score bands "
+            "(High: score < 50, Medium: 50-68.99, Low: >= 69). "
+            f"{final_score_details.explanation}"
         ),
-        "model_version": model_path.name if model_path else MODEL_FILENAME,
+        "model_version": normalize_model_version(
+            "final-score-risk-v1"
+        ),
     }

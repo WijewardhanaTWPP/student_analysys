@@ -89,7 +89,7 @@ CREATE TABLE predictions (
     performance_id BIGINT UNSIGNED NOT NULL UNIQUE,
     -- Legacy column retained for compatibility with an earlier score-regression integration.
     predicted_final_score DECIMAL(5,2) DEFAULT NULL,
-    predicted_risk_label ENUM('Low', 'Medium', 'High') NOT NULL,
+    predicted_risk_label ENUM('Low', 'Low-Medium', 'Medium', 'High') NOT NULL,
     risk_probability DECIMAL(6,4) DEFAULT NULL,
     anomaly_flag BOOLEAN NOT NULL DEFAULT FALSE,
     explanation TEXT DEFAULT NULL,

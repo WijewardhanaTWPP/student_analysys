@@ -4,6 +4,7 @@ const express = require("express");
 const cors = require("cors");
 const axios = require("axios");
 const pool = require("./db");
+const { estimateFinalScore, estimateFinalScoreDetails } = require("./finalScoreRules");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -43,115 +44,92 @@ function normalizeRiskProbability(rawProbability) {
   return Number(clamp(Number(rawProbability), 0, 1).toFixed(4));
 }
 
-function deriveRiskFromProbability(rawProbability) {
-  const riskProbability = normalizeRiskProbability(rawProbability);
+function normalizePredictedFinalScore(rawScore) {
+  const parsedScore = Number(rawScore);
 
+  if (!Number.isFinite(parsedScore)) {
+    return null;
+  }
+
+  return Number(clamp(parsedScore, 0, 100).toFixed(2));
+}
+
+function normalizeModelVersion(rawValue, fallback = "unknown-model") {
+  const candidate = String(rawValue ?? fallback).trim() || fallback;
+  return candidate.slice(0, 50);
+}
+
+function deriveRiskFromPredictedFinalScore(rawScore) {
+  const predictedFinalScore = normalizePredictedFinalScore(rawScore) ?? 0;
   let predictedRiskLabel = "Low";
-  if (riskProbability >= 0.65) predictedRiskLabel = "High";
-  else if (riskProbability >= 0.35) predictedRiskLabel = "Medium";
+  let riskProbability = 0.12;
+
+  if (predictedFinalScore < 50) {
+    predictedRiskLabel = "High";
+    riskProbability = 0.7 + ((50 - predictedFinalScore) / 50) * 0.3;
+  } else if (predictedFinalScore < 69) {
+    predictedRiskLabel = "Medium";
+    riskProbability = 0.35 + ((69 - predictedFinalScore) / 19) * 0.34;
+  } else {
+    predictedRiskLabel = "Low";
+    riskProbability = 0.05 + ((100 - predictedFinalScore) / 31) * 0.29;
+  }
 
   return {
     predicted_risk_label: predictedRiskLabel,
-    risk_probability: riskProbability,
-    at_risk_prediction: riskProbability >= 0.5
+    risk_probability: normalizeRiskProbability(riskProbability),
+    at_risk_prediction: predictedFinalScore < 69
   };
 }
 
 function buildPredictionFromScores(performance) {
-  const assignmentsAvg = Number(performance.assignments_avg);
-  const quizzesAvg = Number(performance.quizzes_avg);
   const attendancePct = Number(performance.attendance_pct);
   const midtermScore = Number(performance.midterm_score);
-  const studyHours = Number(performance.study_hours_per_week);
-  const assessmentAverage = (assignmentsAvg + quizzesAvg + midtermScore) / 3;
-  const weakSignals = [
-    assignmentsAvg < 55,
-    quizzesAvg < 55,
-    attendancePct < 65,
-    midtermScore < 50,
-    studyHours < 8
-  ].filter(Boolean).length;
+  const finalScoreDetails = estimateFinalScoreDetails(performance);
   const anomalyFlag = attendancePct < 50 || midtermScore < 35;
-  let riskProbability = 0.08;
-
-  if (assignmentsAvg < 40) riskProbability += 0.16;
-  else if (assignmentsAvg < 55) riskProbability += 0.1;
-  else if (assignmentsAvg < 70) riskProbability += 0.04;
-
-  if (quizzesAvg < 40) riskProbability += 0.2;
-  else if (quizzesAvg < 55) riskProbability += 0.12;
-  else if (quizzesAvg < 70) riskProbability += 0.06;
-
-  if (attendancePct < 50) riskProbability += 0.28;
-  else if (attendancePct < 65) riskProbability += 0.16;
-  else if (attendancePct < 75) riskProbability += 0.08;
-
-  if (midtermScore < 35) riskProbability += 0.34;
-  else if (midtermScore < 50) riskProbability += 0.25;
-  else if (midtermScore < 65) riskProbability += 0.1;
-
-  if (assessmentAverage < 55) riskProbability += 0.08;
-  else if (assessmentAverage < 65) riskProbability += 0.04;
-
-  if (weakSignals >= 3) riskProbability += 0.14;
-  else if (weakSignals >= 2) riskProbability += 0.08;
-
-  if (midtermScore < 45 && quizzesAvg < 55) riskProbability += 0.12;
-  if (attendancePct < 65 && (quizzesAvg < 60 || midtermScore < 55)) {
-    riskProbability += 0.08;
-  }
-
-  if (studyHours < 5) riskProbability += 0.12;
-  else if (studyHours < 8) riskProbability += 0.06;
-  else if (studyHours >= 18) riskProbability -= 0.03;
-
-  if (anomalyFlag) riskProbability += 0.08;
-
-  const derivedRisk = deriveRiskFromProbability(riskProbability);
+  const derivedRisk = deriveRiskFromPredictedFinalScore(finalScoreDetails.predicted_final_score);
 
   return {
+    predicted_final_score: finalScoreDetails.predicted_final_score,
     predicted_risk_label: derivedRisk.predicted_risk_label,
     risk_probability: derivedRisk.risk_probability,
     at_risk_prediction: derivedRisk.at_risk_prediction,
     anomaly_flag: anomalyFlag,
     explanation:
-      "Generated from calibrated local fallback rules because the ML service was unavailable.",
-    model_version: "local-classifier-fallback-v2"
+      "Risk generated from calibrated local fallback rules because the ML service was unavailable. " +
+      finalScoreDetails.explanation,
+    model_version: normalizeModelVersion("local-fallback-v3")
   };
 }
 
-function normalizePredictionResponse(data) {
+function normalizePredictionResponse(data, performance) {
   if (!data || typeof data !== "object") {
     return null;
   }
 
-  const rawRiskProbability =
-    data.risk_probability ??
-    data.probability ??
-    data.at_risk_probability ??
-    data.predicted_probability ??
+  const finalScoreDetails = estimateFinalScoreDetails(performance);
+  const rawPredictedFinalScore =
+    data.predicted_final_score ??
+    data.estimated_final_score ??
+    data.final_score ??
+    data.predicted_score ??
     null;
   const anomalyFlag = data.anomaly_flag ?? data.anomaly ?? false;
-  const explanation = data.explanation ?? data.reason ?? null;
-  const modelVersion = data.model_version ?? data.model ?? "ml-service-onnx-classifier-v1";
-
-  if (rawRiskProbability === null || rawRiskProbability === undefined) {
-    return null;
-  }
-
-  const riskProbability = Number(rawRiskProbability);
-  if (!Number.isFinite(riskProbability)) {
-    return null;
-  }
-
-  const derivedRisk = deriveRiskFromProbability(riskProbability);
+  const explanation = data.explanation ?? data.reason ?? finalScoreDetails.explanation;
+  const modelVersion = normalizeModelVersion(
+    data.model_version ?? data.model ?? "final-score-risk-v1"
+  );
+  const predictedFinalScore =
+    rawPredictedFinalScore === null || rawPredictedFinalScore === undefined
+      ? finalScoreDetails.predicted_final_score
+      : normalizePredictedFinalScore(rawPredictedFinalScore);
+  const derivedRisk = deriveRiskFromPredictedFinalScore(predictedFinalScore);
 
   return {
-    predicted_risk_label:
-      data.predicted_risk_label || data.risk_label || data.label || derivedRisk.predicted_risk_label,
+    predicted_final_score: predictedFinalScore,
+    predicted_risk_label: derivedRisk.predicted_risk_label,
     risk_probability: derivedRisk.risk_probability,
-    at_risk_prediction:
-      data.at_risk_prediction ?? data.predicted_class ?? derivedRisk.at_risk_prediction,
+    at_risk_prediction: derivedRisk.at_risk_prediction,
     anomaly_flag: Boolean(anomalyFlag),
     explanation,
     model_version: modelVersion
@@ -171,11 +149,14 @@ async function fetchPerformanceById(performanceId) {
         s.admission_no,
         s.first_name,
         s.last_name,
+        s.grade_level,
+        s.section,
         c.course_code,
         c.course_name,
         t.academic_year,
         t.term_name,
         pr.prediction_id,
+        pr.predicted_final_score,
         pr.predicted_risk_label,
         pr.risk_probability,
         pr.anomaly_flag,
@@ -211,6 +192,7 @@ async function fetchStudentPerformanceRows(studentId) {
         t.academic_year,
         t.term_name,
         pr.prediction_id,
+        pr.predicted_final_score,
         pr.predicted_risk_label,
         pr.risk_probability,
         pr.anomaly_flag,
@@ -247,6 +229,7 @@ async function fetchAllPerformanceRows() {
         t.academic_year,
         t.term_name,
         pr.prediction_id,
+        pr.predicted_final_score,
         pr.predicted_risk_label,
         pr.risk_probability,
         pr.anomaly_flag,
@@ -285,7 +268,7 @@ async function requestPredictionForPerformance(performance) {
       const response = await axios.post(`${ML_SERVICE_URL}/predict`, mlPayload, {
         timeout: 10000
       });
-      const normalizedPrediction = normalizePredictionResponse(response.data);
+      const normalizedPrediction = normalizePredictionResponse(response.data, performance);
       if (normalizedPrediction) {
         return normalizedPrediction;
       }
@@ -303,14 +286,16 @@ async function savePrediction(performanceId, prediction) {
       INSERT INTO predictions
         (
           performance_id,
+          predicted_final_score,
           predicted_risk_label,
           risk_probability,
           anomaly_flag,
           explanation,
           model_version
         )
-      VALUES (?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
+        predicted_final_score = VALUES(predicted_final_score),
         predicted_risk_label = VALUES(predicted_risk_label),
         risk_probability = VALUES(risk_probability),
         anomaly_flag = VALUES(anomaly_flag),
@@ -320,6 +305,7 @@ async function savePrediction(performanceId, prediction) {
     `,
     [
       performanceId,
+      prediction.predicted_final_score,
       prediction.predicted_risk_label,
       prediction.risk_probability,
       prediction.anomaly_flag,
@@ -329,8 +315,39 @@ async function savePrediction(performanceId, prediction) {
   );
 }
 
+async function ensurePredictedFinalScoreColumn() {
+  const [rows] = await pool.execute(
+    `
+      SELECT COUNT(*) AS column_count
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'predictions'
+        AND COLUMN_NAME = 'predicted_final_score'
+    `
+  );
+
+  if (Number(rows[0]?.column_count) > 0) {
+    return;
+  }
+
+  await pool.execute(
+    `
+      ALTER TABLE predictions
+      ADD COLUMN predicted_final_score DECIMAL(5,2) NULL AFTER performance_id
+    `
+  );
+}
+
 async function ensurePredictionForPerformance(performance) {
-  if (!performance || performance.prediction_id) {
+  if (!performance) {
+    return performance;
+  }
+
+  if (
+    performance.prediction_id &&
+    performance.predicted_final_score !== null &&
+    performance.predicted_final_score !== undefined
+  ) {
     return performance;
   }
 
@@ -341,7 +358,9 @@ async function ensurePredictionForPerformance(performance) {
 }
 
 async function ensurePredictionsForPerformanceRows(rows, refetchRows) {
-  const rowsMissingPredictions = rows.filter((row) => !row.prediction_id);
+  const rowsMissingPredictions = rows.filter(
+    (row) => !row.prediction_id || row.predicted_final_score === null || row.predicted_final_score === undefined
+  );
 
   if (!rowsMissingPredictions.length) {
     return rows;
@@ -486,6 +505,92 @@ app.post("/api/students", async (req, res) => {
   }
 });
 
+app.post("/api/students/check-admission-nos", async (req, res) => {
+  const { admissionNos } = req.body;
+
+  if (!Array.isArray(admissionNos) || admissionNos.length === 0) {
+    return res.json({ existing: [] });
+  }
+
+  const capped = admissionNos.slice(0, 500);
+  const placeholders = capped.map(() => "?").join(", ");
+
+  try {
+    const [rows] = await pool.execute(
+      `SELECT admission_no FROM students WHERE admission_no IN (${placeholders})`,
+      capped
+    );
+    res.json({ existing: rows.map((r) => r.admission_no) });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to check admission numbers", error: error.message });
+  }
+});
+
+app.post("/api/students/bulk", async (req, res) => {
+  const { students } = req.body;
+
+  if (!Array.isArray(students) || students.length === 0) {
+    return res.status(400).json({ message: "students must be a non-empty array" });
+  }
+
+  if (students.length > 500) {
+    return res.status(400).json({ message: "Maximum 500 students per batch" });
+  }
+
+  const inserted = [];
+  const failed = [];
+
+  for (const [index, student] of students.entries()) {
+    const {
+      admission_no,
+      first_name,
+      last_name,
+      gender = null,
+      date_of_birth = null,
+      grade_level,
+      section = null,
+      status = "Active"
+    } = student;
+
+    const required = ["admission_no", "first_name", "last_name", "grade_level"];
+    const missing = required.filter((f) => isMissing(student[f]));
+
+    if (missing.length > 0) {
+      failed.push({
+        rowIndex: index,
+        admission_no: admission_no || "",
+        first_name: first_name || "",
+        last_name: last_name || "",
+        reason: `Missing required fields: ${missing.join(", ")}`
+      });
+      continue;
+    }
+
+    try {
+      const [result] = await pool.execute(
+        `INSERT INTO students
+          (admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, status]
+      );
+
+      const [rows] = await pool.execute("SELECT * FROM students WHERE student_id = ?", [
+        result.insertId
+      ]);
+
+      inserted.push({ rowIndex: index, student: rows[0] });
+    } catch (error) {
+      const reason =
+        error.code === "ER_DUP_ENTRY"
+          ? `Admission No "${admission_no}" already exists in the database`
+          : error.message;
+      failed.push({ rowIndex: index, admission_no, first_name, last_name, reason });
+    }
+  }
+
+  res.status(207).json({ inserted, failed });
+});
+
 app.get("/api/courses", async (_req, res) => {
   try {
     const [rows] = await pool.execute(
@@ -625,6 +730,161 @@ app.get("/api/enrollments", async (_req, res) => {
   }
 });
 
+app.post("/api/enrollments/check-bulk", async (req, res) => {
+  const { course_id, term_id, slot_no, admissionNos } = req.body;
+
+  if (!course_id || !term_id || !slot_no) {
+    return res.status(400).json({ message: "course_id, term_id, and slot_no are required" });
+  }
+
+  if (!Array.isArray(admissionNos) || admissionNos.length === 0) {
+    return res.json({ results: [] });
+  }
+
+  const capped = admissionNos.slice(0, 500);
+
+  try {
+    const placeholders = capped.map(() => "?").join(", ");
+    const [students] = await pool.execute(
+      `SELECT student_id, admission_no, first_name, last_name, grade_level, section
+       FROM students WHERE admission_no IN (${placeholders})`,
+      capped
+    );
+
+    const studentMap = new Map(students.map((s) => [s.admission_no.toLowerCase(), s]));
+    const foundStudentIds = students.map((s) => s.student_id);
+
+    let enrollmentRows = [];
+    if (foundStudentIds.length > 0) {
+      const idPlaceholders = foundStudentIds.map(() => "?").join(", ");
+      const [rows] = await pool.execute(
+        `SELECT student_id, course_id, slot_no FROM enrollments
+         WHERE student_id IN (${idPlaceholders}) AND term_id = ?`,
+        [...foundStudentIds, term_id]
+      );
+      enrollmentRows = rows;
+    }
+
+    const conflictMap = new Map();
+    for (const row of enrollmentRows) {
+      const sid = row.student_id;
+      if (!conflictMap.has(sid)) conflictMap.set(sid, { hasSlot: false, hasCourse: false });
+      const entry = conflictMap.get(sid);
+      if (String(row.slot_no) === String(slot_no)) entry.hasSlot = true;
+      if (String(row.course_id) === String(course_id)) entry.hasCourse = true;
+    }
+
+    const results = capped.map((admNo) => {
+      const student = studentMap.get(admNo.toLowerCase());
+      if (!student) {
+        return { admission_no: admNo, found: false, student: null, conflicts: [] };
+      }
+
+      const conflicts = [];
+      const conflict = conflictMap.get(student.student_id);
+      if (conflict?.hasCourse) conflicts.push("Already enrolled in this course for the selected term");
+      if (conflict?.hasSlot) conflicts.push(`Slot ${slot_no} is already used for the selected term`);
+
+      return {
+        admission_no: admNo,
+        found: true,
+        student: {
+          student_id: student.student_id,
+          admission_no: student.admission_no,
+          first_name: student.first_name,
+          last_name: student.last_name,
+          grade_level: student.grade_level,
+          section: student.section
+        },
+        conflicts
+      };
+    });
+
+    res.json({ results });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to check enrollments", error: error.message });
+  }
+});
+
+app.post("/api/enrollments/bulk", async (req, res) => {
+  const {
+    course_id,
+    term_id,
+    slot_no,
+    enrollment_date,
+    enrollment_status = "Enrolled",
+    studentIds
+  } = req.body;
+
+  if (!course_id || !term_id || !slot_no || !enrollment_date) {
+    return res.status(400).json({
+      message: "course_id, term_id, slot_no, and enrollment_date are required"
+    });
+  }
+
+  if (!Array.isArray(studentIds) || studentIds.length === 0) {
+    return res.status(400).json({ message: "studentIds must be a non-empty array" });
+  }
+
+  const inserted = [];
+  const failed = [];
+
+  for (const studentId of studentIds) {
+    try {
+      const [existing] = await pool.execute(
+        `SELECT enrollment_id, course_id, slot_no FROM enrollments
+         WHERE student_id = ? AND term_id = ? AND (slot_no = ? OR course_id = ?)`,
+        [studentId, term_id, slot_no, course_id]
+      );
+
+      const courseConflict = existing.find((e) => String(e.course_id) === String(course_id));
+      const slotConflict = existing.find((e) => String(e.slot_no) === String(slot_no));
+
+      if (courseConflict || slotConflict) {
+        const [[s]] = await pool.execute(
+          "SELECT admission_no, first_name, last_name FROM students WHERE student_id = ?",
+          [studentId]
+        );
+        const reason = courseConflict
+          ? "Already enrolled in this course for the selected term"
+          : `Slot ${slot_no} is already used for the selected term`;
+        failed.push({
+          student_id: studentId,
+          admission_no: s?.admission_no,
+          student_name: s ? `${s.first_name} ${s.last_name}` : "Unknown",
+          reason
+        });
+        continue;
+      }
+
+      const [result] = await pool.execute(
+        `INSERT INTO enrollments (student_id, course_id, term_id, slot_no, enrollment_date, enrollment_status)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [studentId, course_id, term_id, slot_no, enrollment_date, enrollment_status]
+      );
+
+      const [rows] = await pool.execute(
+        `SELECT e.*, s.admission_no, CONCAT(s.first_name, ' ', s.last_name) AS student_name,
+                c.course_code, c.course_name, t.academic_year, t.term_name
+         FROM enrollments e
+         INNER JOIN students s ON e.student_id = s.student_id
+         INNER JOIN courses c ON e.course_id = c.course_id
+         INNER JOIN academic_terms t ON e.term_id = t.term_id
+         WHERE e.enrollment_id = ?`,
+        [result.insertId]
+      );
+
+      inserted.push(rows[0]);
+    } catch (error) {
+      const reason =
+        error.code === "ER_DUP_ENTRY" ? "Duplicate enrollment detected" : error.message;
+      failed.push({ student_id: studentId, reason });
+    }
+  }
+
+  res.status(207).json({ inserted, failed });
+});
+
 app.post("/api/enrollments", async (req, res) => {
   const required = ["student_id", "course_id", "term_id", "slot_no", "enrollment_date"];
   const validation = validateRequiredFields(req.body, required);
@@ -745,6 +1005,27 @@ app.get("/api/performance", async (_req, res) => {
   }
 });
 
+app.get("/api/performance/:performanceId", async (req, res) => {
+  const performanceId = Number(req.params.performanceId);
+
+  if (!Number.isInteger(performanceId) || performanceId <= 0) {
+    return res.status(400).json({ message: "performanceId must be a valid positive integer" });
+  }
+
+  try {
+    const performance = await fetchPerformanceById(performanceId);
+
+    if (!performance) {
+      return res.status(404).json({ message: "Performance record not found" });
+    }
+
+    const performanceWithPrediction = await ensurePredictionForPerformance(performance);
+    res.json(performanceWithPrediction);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to fetch performance record", error: error.message });
+  }
+});
+
 app.post("/api/performance", async (req, res) => {
   const required = [
     "enrollment_id",
@@ -810,6 +1091,281 @@ app.post("/api/performance", async (req, res) => {
   }
 });
 
+app.post("/api/performance/check-bulk-score", async (req, res) => {
+  const { course_id, term_id, admissionNos } = req.body;
+
+  if (!course_id || !term_id) {
+    return res.status(400).json({ message: "course_id and term_id are required" });
+  }
+
+  if (!Array.isArray(admissionNos) || admissionNos.length === 0) {
+    return res.json({ results: [] });
+  }
+
+  const capped = admissionNos.slice(0, 500);
+
+  try {
+    const placeholders = capped.map(() => "?").join(", ");
+    const [students] = await pool.execute(
+      `SELECT student_id, admission_no, first_name, last_name, grade_level, section
+       FROM students WHERE admission_no IN (${placeholders})`,
+      capped
+    );
+
+    const studentMap = new Map(students.map((s) => [s.admission_no.toLowerCase(), s]));
+    const foundStudentIds = students.map((s) => s.student_id);
+
+    let enrollmentRows = [];
+    if (foundStudentIds.length > 0) {
+      const idPlaceholders = foundStudentIds.map(() => "?").join(", ");
+      const [rows] = await pool.execute(
+        `SELECT e.enrollment_id, e.student_id, p.performance_id
+         FROM enrollments e
+         LEFT JOIN student_course_performance p ON e.enrollment_id = p.enrollment_id
+         WHERE e.student_id IN (${idPlaceholders}) AND e.course_id = ? AND e.term_id = ?`,
+        [...foundStudentIds, course_id, term_id]
+      );
+      enrollmentRows = rows;
+    }
+
+    const enrollmentMap = new Map(enrollmentRows.map((e) => [e.student_id, e]));
+
+    const results = capped.map((admNo) => {
+      const student = studentMap.get(admNo.toLowerCase());
+      if (!student) {
+        return { admission_no: admNo, found: false, enrolled: false, hasExistingRecord: false, student: null, conflicts: [] };
+      }
+
+      const enrollment = enrollmentMap.get(student.student_id);
+      if (!enrollment) {
+        return {
+          admission_no: admNo,
+          found: true,
+          enrolled: false,
+          hasExistingRecord: false,
+          student: { student_id: student.student_id, admission_no: student.admission_no, first_name: student.first_name, last_name: student.last_name, grade_level: student.grade_level, section: student.section },
+          conflicts: ["Not enrolled in this course for the selected term"]
+        };
+      }
+
+      return {
+        admission_no: admNo,
+        found: true,
+        enrolled: true,
+        hasExistingRecord: !!enrollment.performance_id,
+        enrollmentId: enrollment.enrollment_id,
+        student: { student_id: student.student_id, admission_no: student.admission_no, first_name: student.first_name, last_name: student.last_name, grade_level: student.grade_level, section: student.section },
+        conflicts: []
+      };
+    });
+
+    res.json({ results });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to check students", error: error.message });
+  }
+});
+
+app.post("/api/performance/bulk-score", async (req, res) => {
+  const VALID_SCORE_TYPES = ["assignments_avg", "quizzes_avg", "attendance_pct", "midterm_score", "study_hours_per_week"];
+  const { score_type, course_id, term_id, rows } = req.body;
+
+  if (!score_type || !VALID_SCORE_TYPES.includes(score_type)) {
+    return res.status(400).json({ message: `score_type must be one of: ${VALID_SCORE_TYPES.join(", ")}` });
+  }
+
+  if (!course_id || !term_id) {
+    return res.status(400).json({ message: "course_id and term_id are required" });
+  }
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return res.status(400).json({ message: "rows must be a non-empty array" });
+  }
+
+  if (rows.length > 500) {
+    return res.status(400).json({ message: "Maximum 500 rows per batch" });
+  }
+
+  const updated = [];
+  const inserted = [];
+  const failed = [];
+
+  for (const row of rows) {
+    const { admission_no, score } = row;
+    const scoreNum = toNumber(score);
+
+    if (!admission_no) {
+      failed.push({ admission_no: "", reason: "Admission No is required" });
+      continue;
+    }
+
+    if (scoreNum === null || Number.isNaN(scoreNum)) {
+      failed.push({ admission_no, reason: "Score is not a valid number" });
+      continue;
+    }
+
+    try {
+      const [[student]] = await pool.execute(
+        "SELECT student_id, admission_no, first_name, last_name FROM students WHERE admission_no = ?",
+        [admission_no]
+      );
+
+      if (!student) {
+        failed.push({ admission_no, reason: `Student with Admission No "${admission_no}" not found` });
+        continue;
+      }
+
+      const [[enrollment]] = await pool.execute(
+        `SELECT e.enrollment_id, p.performance_id
+         FROM enrollments e
+         LEFT JOIN student_course_performance p ON e.enrollment_id = p.enrollment_id
+         WHERE e.student_id = ? AND e.course_id = ? AND e.term_id = ?`,
+        [student.student_id, course_id, term_id]
+      );
+
+      if (!enrollment) {
+        failed.push({
+          admission_no,
+          student_name: `${student.first_name} ${student.last_name}`,
+          reason: "Not enrolled in this course for the selected term"
+        });
+        continue;
+      }
+
+      let performanceId;
+
+      if (enrollment.performance_id) {
+        await pool.execute(
+          `UPDATE student_course_performance SET ${score_type} = ? WHERE performance_id = ?`,
+          [scoreNum, enrollment.performance_id]
+        );
+        performanceId = enrollment.performance_id;
+
+        const updatedRecord = await fetchPerformanceById(performanceId);
+        const prediction = await requestPredictionForPerformance(updatedRecord);
+        await savePrediction(performanceId, prediction);
+
+        updated.push({
+          performance_id: performanceId,
+          admission_no: student.admission_no,
+          student_name: `${student.first_name} ${student.last_name}`,
+          score: scoreNum
+        });
+      } else {
+        const defaults = { assignments_avg: 0, quizzes_avg: 0, attendance_pct: 0, midterm_score: 0, study_hours_per_week: 0 };
+        defaults[score_type] = scoreNum;
+
+        const [result] = await pool.execute(
+          `INSERT INTO student_course_performance
+             (enrollment_id, assignments_avg, quizzes_avg, attendance_pct, midterm_score, study_hours_per_week)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [enrollment.enrollment_id, defaults.assignments_avg, defaults.quizzes_avg, defaults.attendance_pct, defaults.midterm_score, defaults.study_hours_per_week]
+        );
+
+        performanceId = result.insertId;
+        const createdRecord = await fetchPerformanceById(performanceId);
+        const prediction = await requestPredictionForPerformance(createdRecord);
+        await savePrediction(performanceId, prediction);
+
+        inserted.push({
+          performance_id: performanceId,
+          admission_no: student.admission_no,
+          student_name: `${student.first_name} ${student.last_name}`,
+          score: scoreNum
+        });
+      }
+    } catch (error) {
+      failed.push({
+        admission_no,
+        reason: error.code === "ER_DUP_ENTRY" ? "Performance record already exists (duplicate key)" : error.message
+      });
+    }
+  }
+
+  res.status(207).json({ updated, inserted, failed });
+});
+
+app.put("/api/performance/:performanceId", async (req, res) => {
+  const performanceId = Number(req.params.performanceId);
+
+  if (!Number.isInteger(performanceId) || performanceId <= 0) {
+    return res.status(400).json({ message: "performanceId must be a valid positive integer" });
+  }
+
+  const required = [
+    "assignments_avg",
+    "quizzes_avg",
+    "attendance_pct",
+    "midterm_score",
+    "study_hours_per_week"
+  ];
+  const validation = validateRequiredFields(req.body, required);
+
+  if (!validation.isValid) {
+    return res.status(400).json({
+      message: "Missing required performance fields",
+      missingFields: validation.missingFields
+    });
+  }
+
+  const payload = {
+    assignments_avg: toNumber(req.body.assignments_avg),
+    quizzes_avg: toNumber(req.body.quizzes_avg),
+    attendance_pct: toNumber(req.body.attendance_pct),
+    midterm_score: toNumber(req.body.midterm_score),
+    study_hours_per_week: toNumber(req.body.study_hours_per_week)
+  };
+
+  const invalidField = Object.entries(payload).find(([, value]) => Number.isNaN(value));
+  if (invalidField) {
+    return res
+      .status(400)
+      .json({ message: `${invalidField[0]} must be a valid numeric value` });
+  }
+
+  try {
+    const existingPerformance = await fetchPerformanceById(performanceId);
+
+    if (!existingPerformance) {
+      return res.status(404).json({ message: "Performance record not found" });
+    }
+
+    await pool.execute(
+      `
+        UPDATE student_course_performance
+        SET
+          assignments_avg = ?,
+          quizzes_avg = ?,
+          attendance_pct = ?,
+          midterm_score = ?,
+          study_hours_per_week = ?
+        WHERE performance_id = ?
+      `,
+      [
+        payload.assignments_avg,
+        payload.quizzes_avg,
+        payload.attendance_pct,
+        payload.midterm_score,
+        payload.study_hours_per_week,
+        performanceId
+      ]
+    );
+
+    const updatedRecord = await fetchPerformanceById(performanceId);
+    const prediction = await requestPredictionForPerformance(updatedRecord);
+    await savePrediction(performanceId, prediction);
+    const updatedRecordWithPrediction = await fetchPerformanceById(performanceId);
+
+    res.json(updatedRecordWithPrediction);
+  } catch (error) {
+    const statusCode =
+      error.code === "ER_DUP_ENTRY" || error.code === "ER_NO_REFERENCED_ROW_2" ? 400 : 500;
+    res.status(statusCode).json({
+      message: "Failed to update performance record",
+      error: error.message
+    });
+  }
+});
+
 app.post("/api/predictions/:performanceId", async (req, res) => {
   const performanceId = Number(req.params.performanceId);
 
@@ -856,6 +1412,44 @@ app.post("/api/predictions/:performanceId", async (req, res) => {
   }
 });
 
+app.delete("/api/students/:studentId", async (req, res) => {
+  const studentId = Number(req.params.studentId);
+
+  if (!Number.isInteger(studentId) || studentId <= 0) {
+    return res.status(400).json({ message: "studentId must be a valid positive integer" });
+  }
+
+  try {
+    const [students] = await pool.execute("SELECT student_id FROM students WHERE student_id = ?", [studentId]);
+
+    if (!students[0]) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    await pool.execute(
+      `DELETE pr FROM predictions pr
+       INNER JOIN student_course_performance scp ON pr.performance_id = scp.performance_id
+       INNER JOIN enrollments e ON scp.enrollment_id = e.enrollment_id
+       WHERE e.student_id = ?`,
+      [studentId]
+    );
+
+    await pool.execute(
+      `DELETE scp FROM student_course_performance scp
+       INNER JOIN enrollments e ON scp.enrollment_id = e.enrollment_id
+       WHERE e.student_id = ?`,
+      [studentId]
+    );
+
+    await pool.execute("DELETE FROM enrollments WHERE student_id = ?", [studentId]);
+    await pool.execute("DELETE FROM students WHERE student_id = ?", [studentId]);
+
+    res.json({ message: "Student and all related data deleted successfully" });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to delete student", error: error.message });
+  }
+});
+
 app.get("/health", async (_req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -881,6 +1475,17 @@ app.use((req, res) => {
   res.status(404).json({ message: `Route not found: ${req.method} ${req.originalUrl}` });
 });
 
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT}`);
-});
+async function startServer() {
+  try {
+    await ensurePredictedFinalScoreColumn();
+
+    app.listen(PORT, () => {
+      console.log(`Server is running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error(`Failed to start server: ${error.message}`);
+    process.exit(1);
+  }
+}
+
+startServer();

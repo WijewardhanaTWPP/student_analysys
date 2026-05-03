@@ -13,116 +13,106 @@ function normalizeRiskProbability(rawProbability) {
   return Number(clamp(Number(rawProbability), 0, 1).toFixed(4));
 }
 
-function deriveRiskFromProbability(rawProbability) {
-  const riskProbability = normalizeRiskProbability(rawProbability);
+function normalizePredictedFinalScore(rawScore) {
+  const parsedScore = Number(rawScore);
 
-  let predictedRiskLabel = "Low";
-  if (riskProbability >= 0.65) predictedRiskLabel = "High";
-  else if (riskProbability >= 0.35) predictedRiskLabel = "Medium";
+  if (!Number.isFinite(parsedScore)) {
+    return null;
+  }
 
-  return {
-    predicted_risk_label: predictedRiskLabel,
-    risk_probability: riskProbability,
-    at_risk_prediction: riskProbability >= 0.5
-  };
+  return Number(clamp(parsedScore, 0, 100).toFixed(2));
 }
 
-function buildPredictionFromScores(performance) {
+function normalizeModelVersion(rawValue, fallback = "unknown-model") {
+  const candidate = String(rawValue ?? fallback).trim() || fallback;
+  return candidate.slice(0, 50);
+}
+
+function estimateFinalScore(performance) {
   const assignmentsAvg = Number(performance.assignments_avg);
   const quizzesAvg = Number(performance.quizzes_avg);
   const attendancePct = Number(performance.attendance_pct);
   const midtermScore = Number(performance.midterm_score);
   const studyHours = Number(performance.study_hours_per_week);
-  const assessmentAverage = (assignmentsAvg + quizzesAvg + midtermScore) / 3;
-  const weakSignals = [
-    assignmentsAvg < 55,
-    quizzesAvg < 55,
-    attendancePct < 65,
-    midtermScore < 50,
-    studyHours < 8
-  ].filter(Boolean).length;
-  const anomalyFlag = attendancePct < 50 || midtermScore < 35;
-  let riskProbability = 0.08;
+  const studyHoursScore = clamp((studyHours / 20) * 100, 0, 100);
+  const weightedScore =
+    assignmentsAvg * 0.25 +
+    quizzesAvg * 0.2 +
+    attendancePct * 0.15 +
+    midtermScore * 0.35 +
+    studyHoursScore * 0.05;
 
-  if (assignmentsAvg < 40) riskProbability += 0.16;
-  else if (assignmentsAvg < 55) riskProbability += 0.1;
-  else if (assignmentsAvg < 70) riskProbability += 0.04;
+  return normalizePredictedFinalScore(weightedScore);
+}
 
-  if (quizzesAvg < 40) riskProbability += 0.2;
-  else if (quizzesAvg < 55) riskProbability += 0.12;
-  else if (quizzesAvg < 70) riskProbability += 0.06;
+function deriveRiskFromPredictedFinalScore(rawScore) {
+  const predictedFinalScore = normalizePredictedFinalScore(rawScore) ?? 0;
+  let predictedRiskLabel = "Low";
+  let riskProbability = 0.12;
 
-  if (attendancePct < 50) riskProbability += 0.28;
-  else if (attendancePct < 65) riskProbability += 0.16;
-  else if (attendancePct < 75) riskProbability += 0.08;
-
-  if (midtermScore < 35) riskProbability += 0.34;
-  else if (midtermScore < 50) riskProbability += 0.25;
-  else if (midtermScore < 65) riskProbability += 0.1;
-
-  if (assessmentAverage < 55) riskProbability += 0.08;
-  else if (assessmentAverage < 65) riskProbability += 0.04;
-
-  if (weakSignals >= 3) riskProbability += 0.14;
-  else if (weakSignals >= 2) riskProbability += 0.08;
-
-  if (midtermScore < 45 && quizzesAvg < 55) riskProbability += 0.12;
-  if (attendancePct < 65 && (quizzesAvg < 60 || midtermScore < 55)) {
-    riskProbability += 0.08;
+  if (predictedFinalScore < 50) {
+    predictedRiskLabel = "High";
+    riskProbability = 0.7 + ((50 - predictedFinalScore) / 50) * 0.3;
+  } else if (predictedFinalScore < 69) {
+    predictedRiskLabel = "Medium";
+    riskProbability = 0.35 + ((69 - predictedFinalScore) / 19) * 0.34;
+  } else {
+    predictedRiskLabel = "Low";
+    riskProbability = 0.05 + ((100 - predictedFinalScore) / 31) * 0.29;
   }
 
-  if (studyHours < 5) riskProbability += 0.12;
-  else if (studyHours < 8) riskProbability += 0.06;
-  else if (studyHours >= 18) riskProbability -= 0.03;
+  return {
+    predicted_risk_label: predictedRiskLabel,
+    risk_probability: normalizeRiskProbability(riskProbability),
+    at_risk_prediction: predictedFinalScore < 69
+  };
+}
 
-  if (anomalyFlag) riskProbability += 0.08;
-
-  const derivedRisk = deriveRiskFromProbability(riskProbability);
+function buildPredictionFromScores(performance) {
+  const attendancePct = Number(performance.attendance_pct);
+  const midtermScore = Number(performance.midterm_score);
+  const predictedFinalScore = estimateFinalScore(performance);
+  const anomalyFlag = attendancePct < 50 || midtermScore < 35;
+  const derivedRisk = deriveRiskFromPredictedFinalScore(predictedFinalScore);
 
   return {
+    predicted_final_score: predictedFinalScore,
     predicted_risk_label: derivedRisk.predicted_risk_label,
     risk_probability: derivedRisk.risk_probability,
     at_risk_prediction: derivedRisk.at_risk_prediction,
     anomaly_flag: anomalyFlag,
     explanation:
-      "Generated from calibrated local fallback rules because the ML service was unavailable.",
-    model_version: "local-classifier-fallback-v2"
+      "Risk generated from calibrated local fallback rules because the ML service was unavailable. Final score estimated from the same inputs.",
+    model_version: normalizeModelVersion("local-fallback-v2")
   };
 }
 
-function normalizePredictionResponse(data) {
+function normalizePredictionResponse(data, performance) {
   if (!data || typeof data !== "object") {
     throw new Error("ML service returned an invalid response body.");
   }
 
-  const rawRiskProbability =
-    data.risk_probability ??
-    data.probability ??
-    data.at_risk_probability ??
-    data.predicted_probability ??
+  const rawPredictedFinalScore =
+    data.predicted_final_score ??
+    data.estimated_final_score ??
+    data.final_score ??
+    data.predicted_score ??
     null;
-
-  if (rawRiskProbability === null || rawRiskProbability === undefined) {
-    throw new Error("ML service response did not include risk_probability.");
-  }
-
-  const riskProbability = Number(rawRiskProbability);
-  if (!Number.isFinite(riskProbability)) {
-    throw new Error("ML service returned a non-numeric risk_probability.");
-  }
-
-  const derivedRisk = deriveRiskFromProbability(riskProbability);
+  const predictedFinalScore =
+    rawPredictedFinalScore === null || rawPredictedFinalScore === undefined
+      ? estimateFinalScore(performance)
+      : normalizePredictedFinalScore(rawPredictedFinalScore);
+  const derivedRisk = deriveRiskFromPredictedFinalScore(predictedFinalScore);
 
   return {
-    predicted_risk_label:
-      data.predicted_risk_label || data.risk_label || data.label || derivedRisk.predicted_risk_label,
+    predicted_final_score: predictedFinalScore,
+    predicted_risk_label: derivedRisk.predicted_risk_label,
     risk_probability: derivedRisk.risk_probability,
-    at_risk_prediction:
-      data.at_risk_prediction ?? data.predicted_class ?? derivedRisk.at_risk_prediction,
+    at_risk_prediction: derivedRisk.at_risk_prediction,
     anomaly_flag: Boolean(data.anomaly_flag ?? data.anomaly ?? false),
     explanation:
-      data.explanation ?? data.reason ?? "Predicted using the ONNX at-risk classifier.",
-    model_version: data.model_version ?? data.model ?? "ml-service-onnx-classifier-v1"
+      data.explanation ?? data.reason ?? "Risk derived from predicted final score bands.",
+    model_version: normalizeModelVersion(data.model_version ?? data.model ?? "final-score-risk-v1")
   };
 }
 
@@ -160,7 +150,7 @@ async function main() {
         const response = await axios.post(`${ML_SERVICE_URL}/predict`, performance, {
           timeout: 10000
         });
-        prediction = normalizePredictionResponse(response.data);
+        prediction = normalizePredictionResponse(response.data, performance);
       } catch (_error) {
         prediction = buildPredictionFromScores(performance);
       }
@@ -170,14 +160,16 @@ async function main() {
           INSERT INTO predictions
             (
               performance_id,
+              predicted_final_score,
               predicted_risk_label,
               risk_probability,
               anomaly_flag,
               explanation,
               model_version
             )
-          VALUES (?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
+            predicted_final_score = VALUES(predicted_final_score),
             predicted_risk_label = VALUES(predicted_risk_label),
             risk_probability = VALUES(risk_probability),
             anomaly_flag = VALUES(anomaly_flag),
@@ -187,6 +179,7 @@ async function main() {
         `,
         [
           performance.performance_id,
+          prediction.predicted_final_score,
           prediction.predicted_risk_label,
           prediction.risk_probability,
           prediction.anomaly_flag,

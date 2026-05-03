@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getLatestTerm } from "../utils/dashboardAnalytics";
+import { generateSuggestions } from "../utils/predictionSuggestions";
 
 function studentFullName(student) {
   return `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim();
@@ -19,6 +20,10 @@ function getRiskToneClass(label) {
 
   if (normalizedLabel === "medium") {
     return "risk-tone-medium";
+  }
+
+  if (normalizedLabel === "low-medium") {
+    return "risk-tone-low-medium";
   }
 
   return "";
@@ -157,6 +162,13 @@ export default function StudentProfilePage() {
   });
 
   const featuredPrediction = filteredRows[0] || null;
+  const suggestionRows = filteredRows
+    .filter((row) => row.predicted_risk_label)
+    .map((row) => ({
+      ...row,
+      suggestions: generateSuggestions(row, row.risk_probability, row.predicted_risk_label)
+    }))
+    .filter((row) => row.suggestions.length > 0);
 
   function handleAcademicYearChange(event) {
     setSelectedAcademicYear(event.target.value);
@@ -164,7 +176,7 @@ export default function StudentProfilePage() {
   }
 
   return (
-    <main className="page-shell">
+    <main className="page-shell student-profile-page">
       <header className="page-header">
         <div>
           <p className="eyebrow">Student Profile</p>
@@ -273,6 +285,16 @@ export default function StudentProfilePage() {
                 </article>
 
                 <article className="prediction-card">
+                  <p className="prediction-label">Final Score</p>
+                  <p className="prediction-value">
+                    {formatDecimal(featuredPrediction.predicted_final_score)}
+                  </p>
+                  <p className="prediction-subtext">
+                    Rule-based estimate for the selected performance record
+                  </p>
+                </article>
+
+                <article className="prediction-card">
                   <p className="prediction-label">Selected Term</p>
                   <p className="prediction-value">
                     {featuredPrediction.academic_year} {featuredPrediction.term_name}
@@ -287,6 +309,55 @@ export default function StudentProfilePage() {
                 No saved performance record is available for the selected course, academic year, and term yet.
               </p>
             )}
+
+            {suggestionRows.length ? (
+              <div className="suggestions-section">
+                <div className="table-toolbar suggestions-toolbar">
+                  <h2>Suggestions</h2>
+                  <span className="pill">
+                    {suggestionRows.length} course{suggestionRows.length === 1 ? "" : "s"}
+                  </span>
+                </div>
+
+                <p className="summary-text suggestions-copy">
+                  Personalized next steps for the selected course and term based on the current
+                  performance values and saved prediction.
+                </p>
+
+                <div className="suggestion-grid">
+                  {suggestionRows.map((row) => (
+                    <article className="suggestion-card" key={row.performance_id}>
+                      <div className="suggestion-card-header">
+                        <div>
+                          <p className="prediction-label">Course</p>
+                          <h3 className="suggestion-title">
+                            {row.course_code} - {row.course_name}
+                          </h3>
+                          <p className="prediction-subtext">
+                            {row.academic_year} {row.term_name}
+                          </p>
+                        </div>
+                        <span
+                          className={`risk-pill-inline ${getRiskToneClass(
+                            row.predicted_risk_label
+                          )}`.trim()}
+                        >
+                          {row.predicted_risk_label}
+                        </span>
+                      </div>
+
+                      <ul className="suggestion-list">
+                        {row.suggestions.map((suggestion) => (
+                          <li className="suggestion-item" key={`${row.performance_id}-${suggestion}`}>
+                            {suggestion}
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </section>
 
           <section className="table-card">
@@ -311,14 +382,14 @@ export default function StudentProfilePage() {
                   <tr>
                     <th>Course</th>
                     <th>Term</th>
-                    <th>Slot</th>
                     <th>Assignments</th>
                     <th>Quizzes</th>
                     <th>Attendance</th>
                     <th>Midterm</th>
                     <th>Study Hours</th>
                     <th>Risk</th>
-                    <th>Model</th>
+                    <th>Final Score</th>
+                    <th>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -330,7 +401,6 @@ export default function StudentProfilePage() {
                       <td className="table-cell-muted" data-label="Term">
                         {row.academic_year} {row.term_name}
                       </td>
-                      <td className="table-cell-numeric" data-label="Slot">{row.slot_no}</td>
                       <td className="table-cell-numeric" data-label="Assignments">
                         {formatDecimal(row.assignments_avg)}
                       </td>
@@ -351,7 +421,19 @@ export default function StudentProfilePage() {
                           {row.predicted_risk_label || "-"}
                         </span>
                       </td>
-                      <td className="table-cell-muted" data-label="Model">{row.model_version || "-"}</td>
+                      <td className="table-cell-numeric" data-label="Final Score">
+                        {formatDecimal(row.predicted_final_score)}
+                      </td>
+                      <td className="table-cell-actions" data-label="Action">
+                        <div className="row-action-group">
+                          <Link
+                            className="secondary-button button-tone-sky row-action-button"
+                            to={`/students/${studentId}/scores/${row.performance_id}/edit`}
+                          >
+                            Update
+                          </Link>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

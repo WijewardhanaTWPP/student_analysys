@@ -74,6 +74,9 @@ export default function AddStudentPage() {
           </p>
         </div>
         <div className="header-actions">
+          <Link className="secondary-button button-tone-sky" to="/students/bulk-import">
+            Bulk Import via Excel
+          </Link>
           <Link className="secondary-button button-tone-amber" to="/students">
             Back to Student List
           </Link>

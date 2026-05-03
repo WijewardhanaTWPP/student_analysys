@@ -43,12 +43,18 @@ function buildReportMetricCards(rows, highRiskStudents) {
 }
 
 function getRiskToneClass(label) {
-  if (label === "High") {
+  const normalizedLabel = String(label || "").trim().toLowerCase();
+
+  if (normalizedLabel === "high") {
     return "risk-tone-high";
   }
 
-  if (label === "Medium") {
+  if (normalizedLabel === "medium") {
     return "risk-tone-medium";
+  }
+
+  if (normalizedLabel === "low-medium") {
+    return "risk-tone-low-medium";
   }
 
   return "";
@@ -355,9 +361,10 @@ export default function LatestTermReportPage() {
             )}
           </section>
 
-          <section className="table-card">
-            <div className="table-toolbar">
-              <h2>High Risk Students With Courses</h2>
+          {false && (
+            <section className="table-card">
+              <div className="table-toolbar">
+                <h2>High Risk Students With Courses</h2>
               <span className="pill risk-tone-high">
                 {highRiskStudents.length} student{highRiskStudents.length === 1 ? "" : "s"}
               </span>
@@ -414,7 +421,8 @@ export default function LatestTermReportPage() {
                 ))}
               </div>
             )}
-          </section>
+            </section>
+          )}
         </>
       )}
     </main>

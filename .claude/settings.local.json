@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install *)",
+      "Bash(node -e \"require\\('xlsx'\\); console.log\\('xlsx ok'\\)\")",
+      "Bash(node --input-type=module --eval \"import\\('./src/pages/BulkAddStudentPage.jsx'\\)\")",
+      "Bash(npx vite *)",
+      "Bash(npm run *)"
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-const BAND_COLORS = ["#2f7ed8", "#63a9f2", "#98c9ff", "#d7eaff"];
+const BAND_COLORS = ["#16a34a", "#3f86eb", "#d97706", "#dc2626"];
 
 function compareAcademicYears(leftYear, rightYear) {
   const leftNumber = Number.parseInt(String(leftYear), 10);
@@ -177,6 +177,7 @@ export function buildRiskBreakdown(rows) {
   const categories = [
     { label: "High", count: 0 },
     { label: "Medium", count: 0 },
+    { label: "Low-Medium", count: 0 },
     { label: "Low", count: 0 },
     { label: "Unrated", count: 0 }
   ];
