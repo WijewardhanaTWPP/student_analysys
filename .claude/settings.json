@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node -e ' *)",
+      "Bash(node scripts/_lecturerTest.js)",
+      "Bash(node scripts/_activationTest.js)",
+      "Bash(printf '\\\\n/* === Lecturer dashboard: risk bar, course cards === */\\\\n')",
+      "Bash(npx vite *)",
+      "Bash(echo \"exit=$?\")",
+      "Bash(node scripts/_bulkScopeTest.js)"
+    ]
+  }
+}

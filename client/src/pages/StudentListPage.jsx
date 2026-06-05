@@ -1,5 +1,38 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
+
+function UserIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 8.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-4.5 6a4.5 4.5 0 0 1 9 0" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+      <path d="M8 3v10M3 8h10" />
+    </svg>
+  );
+}
+
+function EnrollLinkIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-4 6a4 4 0 0 1 7.72-1.5M11 10.5l1.5 1.5 2.5-2.5" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.7 8h4.6l.7-8" />
+    </svg>
+  );
+}
 
 const AVATAR_GRADIENTS = [
   "linear-gradient(135deg, #3b82f6 0%, #6366f1 100%)",
@@ -44,6 +77,8 @@ function getStatusTone(status) {
 
 export default function StudentListPage() {
   const location = useLocation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   const [students, setStudents] = useState([]);
   const [status, setStatus] = useState("loading");
   const [error, setError] = useState("");
@@ -51,6 +86,8 @@ export default function StudentListPage() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [sectionFilter, setSectionFilter] = useState("All");
   const [deletingId, setDeletingId] = useState(null);
+  const [notifyState, setNotifyState] = useState("idle");
+  const [notifyResult, setNotifyResult] = useState(null);
 
   async function loadStudents() {
     setStatus("loading");
@@ -119,6 +156,36 @@ export default function StudentListPage() {
     setSectionFilter("All");
   }
 
+  async function handleNotifyHighRisk() {
+    const confirmed = window.confirm(
+      "Send email alerts to every student currently flagged as High risk?\n\nStudents without an email on file or who were notified within the cooldown window (24 hours) will be skipped."
+    );
+    if (!confirmed) return;
+
+    setNotifyState("sending");
+    setNotifyResult(null);
+
+    try {
+      const response = await fetch("/api/alerts/bulk-send-high-risk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || `Request failed with status ${response.status}`);
+      }
+
+      setNotifyState("success");
+      setNotifyResult(data);
+    } catch (notifyError) {
+      setNotifyState("error");
+      setNotifyResult({ error: notifyError.message });
+    }
+  }
+
   async function handleDeleteStudent(student) {
     const studentName = formatStudentName(student);
     const confirmed = window.confirm(
@@ -157,17 +224,32 @@ export default function StudentListPage() {
           </p>
         </div>
         <div className="header-actions">
-          <Link className="secondary-button button-tone-mint" to="/students/new">
-            Add Student
-          </Link>
-          <Link className="secondary-button button-tone-plum" to="/enrollments/bulk">
-            Bulk Enroll
-          </Link>
+          {isAdmin ? (
+            <>
+              <Link className="secondary-button button-tone-mint" to="/students/new">
+                Add Student
+              </Link>
+              <Link className="secondary-button button-tone-plum" to="/enrollments/bulk">
+                Bulk Enroll
+              </Link>
+            </>
+          ) : null}
+          {/* Bulk scores is available to lecturers too (scoped to their courses). */}
           <Link className="secondary-button button-tone-sky" to="/scores/bulk">
             Bulk Scores
           </Link>
-          <Link className="secondary-button button-tone-amber" to="/">
-            Back to Homepage
+          {isAdmin ? (
+            <button
+              className="secondary-button button-tone-coral"
+              type="button"
+              onClick={handleNotifyHighRisk}
+              disabled={notifyState === "sending"}
+            >
+              {notifyState === "sending" ? "Sending..." : "Notify High-Risk Students"}
+            </button>
+          ) : null}
+          <Link className="secondary-button button-tone-amber" to={isAdmin ? "/" : "/teaching"}>
+            {isAdmin ? "Back to Homepage" : "Back to Dashboard"}
           </Link>
         </div>
       </header>
@@ -262,6 +344,21 @@ export default function StudentListPage() {
           <p className="status-message success-message">{location.state.message}</p>
         ) : null}
 
+        {notifyState === "success" && notifyResult ? (
+          <p className="status-message success-message">
+            High-risk alert run: {notifyResult.sent_count} sent
+            {notifyResult.skipped_count ? `, ${notifyResult.skipped_count} skipped` : ""}
+            {notifyResult.failed_count ? `, ${notifyResult.failed_count} failed` : ""}
+            {notifyResult.total_candidates === 0 ? " (no High-risk students currently flagged)." : "."}
+          </p>
+        ) : null}
+
+        {notifyState === "error" && notifyResult ? (
+          <p className="status-message error-message">
+            Failed to send alerts: {notifyResult.error}
+          </p>
+        ) : null}
+
         {status === "error" ? (
           <p className="status-message error-message">Unable to load students: {error}</p>
         ) : status === "success" && students.length === 0 ? (
@@ -330,32 +427,46 @@ export default function StudentListPage() {
                   </td>
                   <td className="table-cell-actions" data-label="Actions">
                     <div className="row-action-group">
-                      <Link
-                        className="secondary-button row-action-button button-tone-sky"
-                        to={`/students/${student.student_id}/profile`}
-                      >
-                        Profile
-                      </Link>
-                      <Link
-                        className="secondary-button row-action-button primary-outline-button"
-                        to={`/students/${student.student_id}/scores/new`}
-                      >
-                        Add Score
-                      </Link>
-                      <Link
-                        className="secondary-button row-action-button primary-outline-button"
-                        to={`/students/${student.student_id}/enroll`}
-                      >
-                        Enroll
-                      </Link>
-                      <button
-                        className="secondary-button row-action-button button-tone-danger"
-                        type="button"
-                        onClick={() => handleDeleteStudent(student)}
-                        disabled={deletingId === student.student_id}
-                      >
-                        {deletingId === student.student_id ? "Removing..." : "Remove"}
-                      </button>
+                      <div className="row-action-segment">
+                        <Link
+                          className="row-action-btn row-action-btn-profile"
+                          to={`/students/${student.student_id}/profile`}
+                          title="View profile"
+                        >
+                          <UserIcon />
+                          Profile
+                        </Link>
+                        <Link
+                          className="row-action-btn row-action-btn-score"
+                          to={`/students/${student.student_id}/scores/new`}
+                          title="Add score"
+                        >
+                          <PlusIcon />
+                          Score
+                        </Link>
+                        {isAdmin ? (
+                          <Link
+                            className="row-action-btn row-action-btn-enroll"
+                            to={`/students/${student.student_id}/enroll`}
+                            title="Enroll student"
+                          >
+                            <EnrollLinkIcon />
+                            Enroll
+                          </Link>
+                        ) : null}
+                      </div>
+                      {isAdmin ? (
+                        <button
+                          className="row-action-btn-remove"
+                          type="button"
+                          title={deletingId === student.student_id ? "Removing…" : "Remove student"}
+                          onClick={() => handleDeleteStudent(student)}
+                          disabled={deletingId === student.student_id}
+                          aria-label="Remove student"
+                        >
+                          <TrashIcon />
+                        </button>
+                      ) : null}
                     </div>
                   </td>
                 </tr>

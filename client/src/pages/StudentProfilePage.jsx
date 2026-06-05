@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { getLatestTerm } from "../utils/dashboardAnalytics";
 import { generateSuggestions } from "../utils/predictionSuggestions";
+import { useAuth } from "../context/AuthContext";
 
 function studentFullName(student) {
   return `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim();
@@ -29,8 +30,25 @@ function getRiskToneClass(label) {
   return "";
 }
 
+const SUGGESTION_CATEGORY_LABELS = {
+  narrative: "Overview",
+  trend: "Trend",
+  target: "Target",
+  pattern: "Pattern",
+  warning: "Watch-out",
+  action: "2-Week Plan",
+  strength: "Strength",
+  general: "Tip"
+};
+
+function getCategoryLabel(category) {
+  return SUGGESTION_CATEGORY_LABELS[category] || "Tip";
+}
+
 export default function StudentProfilePage() {
   const location = useLocation();
+  const { user } = useAuth();
+  const isStaff = user?.role === "admin" || user?.role === "lecturer";
   const { studentId } = useParams();
   const [searchParams] = useSearchParams();
   const [student, setStudent] = useState(null);
@@ -162,12 +180,25 @@ export default function StudentProfilePage() {
   });
 
   const featuredPrediction = filteredRows[0] || null;
+  const studentFirstName = (student?.first_name || "").trim();
   const suggestionRows = filteredRows
     .filter((row) => row.predicted_risk_label)
-    .map((row) => ({
-      ...row,
-      suggestions: generateSuggestions(row, row.risk_probability, row.predicted_risk_label)
-    }))
+    .map((row) => {
+      const peerRows = performanceRows.filter(
+        (other) =>
+          other.performance_id !== row.performance_id &&
+          other.academic_year === row.academic_year &&
+          String(other.term_id) === String(row.term_id)
+      );
+      return {
+        ...row,
+        suggestions: generateSuggestions(row, row.risk_probability, row.predicted_risk_label, {
+          studentName: studentFirstName,
+          historicalRows: performanceRows,
+          peerRows
+        })
+      };
+    })
     .filter((row) => row.suggestions.length > 0);
 
   function handleAcademicYearChange(event) {
@@ -186,9 +217,11 @@ export default function StudentProfilePage() {
           </p>
         </div>
         <div className="header-actions">
-          <Link className="secondary-button button-tone-amber" to="/students">
-            Back to Student List
-          </Link>
+          {isStaff ? (
+            <Link className="secondary-button button-tone-amber" to="/students">
+              Back to Student List
+            </Link>
+          ) : null}
         </div>
       </header>
 
@@ -320,8 +353,8 @@ export default function StudentProfilePage() {
                 </div>
 
                 <p className="summary-text suggestions-copy">
-                  Personalized next steps for the selected course and term based on the current
-                  performance values and saved prediction.
+                  Personalized guidance built from this term&apos;s scores, the student&apos;s trend across
+                  past terms, and how this course compares with their other courses this term.
                 </p>
 
                 <div className="suggestion-grid">
@@ -347,9 +380,15 @@ export default function StudentProfilePage() {
                       </div>
 
                       <ul className="suggestion-list">
-                        {row.suggestions.map((suggestion) => (
-                          <li className="suggestion-item" key={`${row.performance_id}-${suggestion}`}>
-                            {suggestion}
+                        {row.suggestions.map((suggestion, index) => (
+                          <li
+                            className={`suggestion-item suggestion-item-${suggestion.category} suggestion-tone-${suggestion.tone}`.trim()}
+                            key={`${row.performance_id}-${index}`}
+                          >
+                            <span className={`suggestion-badge suggestion-badge-${suggestion.category}`}>
+                              {getCategoryLabel(suggestion.category)}
+                            </span>
+                            <span className="suggestion-text">{suggestion.text}</span>
                           </li>
                         ))}
                       </ul>
@@ -426,12 +465,16 @@ export default function StudentProfilePage() {
                       </td>
                       <td className="table-cell-actions" data-label="Action">
                         <div className="row-action-group">
-                          <Link
-                            className="secondary-button button-tone-sky row-action-button"
-                            to={`/students/${studentId}/scores/${row.performance_id}/edit`}
-                          >
-                            Update
-                          </Link>
+                          {isStaff ? (
+                            <Link
+                              className="secondary-button button-tone-sky row-action-button"
+                              to={`/students/${studentId}/scores/${row.performance_id}/edit`}
+                            >
+                              Update
+                            </Link>
+                          ) : (
+                            <span className="table-cell-muted">—</span>
+                          )}
                         </div>
                       </td>
                     </tr>

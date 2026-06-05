@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 
 function studentFullName(student) {
   return `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim();
@@ -8,6 +9,8 @@ function studentFullName(student) {
 export default function AddScorePage() {
   const navigate = useNavigate();
   const { studentId } = useParams();
+  const { user } = useAuth();
+  const isLecturer = user?.role === "lecturer";
   const [student, setStudent] = useState(null);
   const [enrollments, setEnrollments] = useState([]);
   const [pageStatus, setPageStatus] = useState("loading");
@@ -47,7 +50,24 @@ export default function AddScorePage() {
           throw new Error(enrollmentsData.message || "Failed to load student enrollments");
         }
 
-        const availableEnrollments = enrollmentsData.filter((item) => !item.performance_id);
+        let availableEnrollments = enrollmentsData.filter((item) => !item.performance_id);
+
+        // Lecturers may only score students in the courses they teach, so limit
+        // the picker to their courses (the server enforces this too).
+        if (isLecturer && user?.lecturer_id) {
+          try {
+            const meResponse = await fetch(`/api/lecturers/${user.lecturer_id}`);
+            if (meResponse.ok) {
+              const me = await meResponse.json();
+              const myCourseIds = new Set((me.courses ?? []).map((course) => Number(course.course_id)));
+              availableEnrollments = availableEnrollments.filter((item) =>
+                myCourseIds.has(Number(item.course_id))
+              );
+            }
+          } catch {
+            // Fall back to server-side enforcement if the lookup fails.
+          }
+        }
 
         setStudent(studentData);
         setEnrollments(availableEnrollments);

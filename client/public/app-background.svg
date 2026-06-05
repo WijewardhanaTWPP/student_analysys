@@ -1,0 +1,469 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Education dashboard illustration">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8fbff"/>
+      <stop offset="100%" stop-color="#d9eaff"/>
+    </linearGradient>
+    <linearGradient id="cardFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f4f9ff"/>
+    </linearGradient>
+    <linearGradient id="bookTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5a8fdc"/>
+      <stop offset="100%" stop-color="#3a6ec0"/>
+    </linearGradient>
+    <linearGradient id="bookMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3f7dd6"/>
+      <stop offset="100%" stop-color="#1f55a8"/>
+    </linearGradient>
+    <linearGradient id="bookBot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2c5fc8"/>
+      <stop offset="100%" stop-color="#163e8e"/>
+    </linearGradient>
+    <linearGradient id="building" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3eefb"/>
+      <stop offset="100%" stop-color="#9bc1eb"/>
+    </linearGradient>
+    <linearGradient id="buildingDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5e87b8"/>
+      <stop offset="100%" stop-color="#3f6da0"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7ea8d8"/>
+      <stop offset="100%" stop-color="#3a6ec0"/>
+    </linearGradient>
+    <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1f3a78"/>
+      <stop offset="100%" stop-color="#0f2557"/>
+    </linearGradient>
+
+    <style><![CDATA[
+      /* ============================================================
+         Ambient campus life — slow, eased, desynchronised motion.
+         Low amplitude throughout so it reads as quiet atmosphere
+         rather than decoration that competes with page content.
+         ============================================================ */
+
+      /* Graduation tassel — gentle pendulum from where it meets the cap */
+      .tassel {
+        transform-origin: 1380px 678px;
+        animation: tasselSwing 5.4s ease-in-out infinite;
+      }
+      @keyframes tasselSwing {
+        0%, 100% { transform: rotate(-5deg); }
+        50%      { transform: rotate(5deg); }
+      }
+
+      /* Campus flag — soft ripple, pinned to the pole edge */
+      .flag {
+        transform-box: fill-box;
+        transform-origin: left center;
+        animation: flagWave 4.6s ease-in-out infinite;
+      }
+      @keyframes flagWave {
+        0%, 100% { transform: skewY(-3deg) scaleX(1); }
+        50%      { transform: skewY(2deg)  scaleX(0.95); }
+      }
+
+      /* Plant fronds — the same breeze, caught a beat apart */
+      .leaf-sway-a {
+        transform-origin: 1500px 720px;
+        animation: leafSway 7.2s ease-in-out infinite;
+      }
+      .leaf-sway-b {
+        transform-origin: 1540px 770px;
+        animation: leafSway 8.8s ease-in-out -2.6s infinite;
+      }
+      @keyframes leafSway {
+        0%, 100% { transform: rotate(-2.5deg); }
+        50%      { transform: rotate(2.5deg); }
+      }
+
+      /* ============================================================
+         Live analytics — charts populate once on load, like data
+         arriving, then settle. Reinforces the "performance workspace"
+         idea instead of looping mechanically.
+         ============================================================ */
+
+      /* Line chart draws itself in, then holds */
+      .chart-line {
+        stroke-dasharray: 600;
+        stroke-dashoffset: 600;
+        animation: drawLine 2.6s ease-out 0.35s forwards;
+      }
+      @keyframes drawLine {
+        to { stroke-dashoffset: 0; }
+      }
+
+      /* Donut value arcs sweep up to their share, then hold */
+      .donut-arc-a {
+        stroke-dashoffset: 92;
+        animation: drawArcA 1.8s ease-out 0.5s forwards;
+      }
+      .donut-arc-b {
+        stroke-dashoffset: 125;
+        animation: drawArcB 1.8s ease-out 0.55s forwards;
+      }
+      @keyframes drawArcA { to { stroke-dashoffset: 0; } }
+      @keyframes drawArcB { to { stroke-dashoffset: 0; } }
+
+      /* Plotted points — a soft heartbeat that ripples left-to-right
+         in step with the line, then keeps a quiet pulse. fill-box keeps
+         each dot scaling around its own centre. */
+      .pulse-dot {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: pulse 3.6s ease-in-out infinite;
+      }
+      .pulse-dot:nth-of-type(2) { animation-delay: 0.4s; }
+      .pulse-dot:nth-of-type(3) { animation-delay: 0.8s; }
+      .pulse-dot:nth-of-type(4) { animation-delay: 1.2s; }
+      .pulse-dot:nth-of-type(5) { animation-delay: 1.6s; }
+      .pulse-dot:nth-of-type(6) { animation-delay: 2.0s; }
+      .pulse-dot:nth-of-type(7) { animation-delay: 2.4s; }
+      @keyframes pulse {
+        0%, 100% { transform: scale(1);    opacity: 0.65; }
+        50%      { transform: scale(1.15); opacity: 1; }
+      }
+
+      /* Bar chart — gentle, staggered "live metric" breathing, anchored
+         to each bar's own base so it grows in place */
+      .bar-grow-1, .bar-grow-2, .bar-grow-3, .bar-grow-4 {
+        transform-box: fill-box;
+        transform-origin: bottom;
+        animation: barNudge 4.6s ease-in-out infinite;
+      }
+      .bar-grow-2 { animation-delay: 0.5s; }
+      .bar-grow-3 { animation-delay: 1s; }
+      .bar-grow-4 { animation-delay: 1.5s; }
+      @keyframes barNudge {
+        0%, 100% { transform: scaleY(1); }
+        50%      { transform: scaleY(0.92); }
+      }
+
+      /* ============================================================
+         Calm water at the base — slow opposing drift adds depth.
+         ============================================================ */
+      .wave-drift   { animation: waveDriftA 17s ease-in-out infinite; }
+      .wave-drift-2 { animation: waveDriftB 21s ease-in-out infinite; }
+      @keyframes waveDriftA {
+        0%, 100% { transform: translate(0, 0); }
+        50%      { transform: translate(-22px, 3px); }
+      }
+      @keyframes waveDriftB {
+        0%, 100% { transform: translate(0, 0); }
+        50%      { transform: translate(18px, -3px); }
+      }
+
+      /* Decorative dot grids twinkle softly, like scattered data points */
+      .twinkle circle {
+        animation: twinkle 4.2s ease-in-out infinite;
+      }
+      .twinkle circle:nth-child(3n)   { animation-delay: 0.7s; }
+      .twinkle circle:nth-child(3n+1) { animation-delay: 1.6s; }
+      .twinkle circle:nth-child(4n)   { animation-delay: 2.4s; }
+      @keyframes twinkle {
+        0%, 100% { opacity: 0.4; }
+        50%      { opacity: 1; }
+      }
+
+      /* A few weightless motes drifting up through the open sky.
+         Opacity is 0 at both ends of the loop, so the reset is invisible. */
+      .mote   { animation: moteRise 13s ease-in-out infinite; }
+      .mote-2 { animation-duration: 16s; animation-delay: -4s; }
+      .mote-3 { animation-duration: 11s; animation-delay: -7s; }
+      .mote-4 { animation-duration: 18s; animation-delay: -2s; }
+      .mote-5 { animation-duration: 14s; animation-delay: -9s; }
+      @keyframes moteRise {
+        0%   { transform: translateY(12px);  opacity: 0; }
+        20%  { opacity: 0.55; }
+        80%  { opacity: 0.55; }
+        100% { transform: translateY(-66px); opacity: 0; }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .tassel, .flag, .leaf-sway-a, .leaf-sway-b,
+        .chart-line, .donut-arc-a, .donut-arc-b,
+        .pulse-dot, .bar-grow-1, .bar-grow-2, .bar-grow-3, .bar-grow-4,
+        .wave-drift, .wave-drift-2,
+        .twinkle circle, .mote {
+          animation: none !important;
+        }
+        /* Show the data fully populated when motion is reduced */
+        .chart-line     { stroke-dashoffset: 0; }
+        .donut-arc-a    { stroke-dashoffset: 0; }
+        .donut-arc-b    { stroke-dashoffset: 0; }
+        .pulse-dot      { opacity: 1; }
+        .twinkle circle { opacity: 1; }
+        .mote           { opacity: 0; }
+      }
+    ]]></style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1600" height="900" fill="url(#bgGrad)"/>
+
+  <!-- Top-left wave (white cloud shape) -->
+  <path d="M 0,0 L 540,0 Q 470,80 380,90 Q 260,100 170,140 Q 80,180 0,170 Z"
+        fill="#ffffff" opacity="0.92"/>
+  <path d="M 0,0 L 480,0 Q 410,70 320,80 Q 200,90 120,130 Q 60,160 0,150 Z"
+        fill="#ffffff" opacity="0.65"/>
+
+  <!-- Decorative dot grid: top-right -->
+  <g fill="#a8c0d8" opacity="0.7">
+    <g class="twinkle" transform="translate(1480, 90)">
+      <circle cx="0"  cy="0"  r="2.5"/><circle cx="14" cy="0"  r="2.5"/><circle cx="28" cy="0"  r="2.5"/><circle cx="42" cy="0"  r="2.5"/>
+      <circle cx="0"  cy="14" r="2.5"/><circle cx="14" cy="14" r="2.5"/><circle cx="28" cy="14" r="2.5"/><circle cx="42" cy="14" r="2.5"/>
+      <circle cx="0"  cy="28" r="2.5"/><circle cx="14" cy="28" r="2.5"/><circle cx="28" cy="28" r="2.5"/><circle cx="42" cy="28" r="2.5"/>
+    </g>
+  </g>
+
+  <!-- Decorative dot grid: middle area -->
+  <g fill="#a8c0d8" opacity="0.55">
+    <g class="twinkle" transform="translate(560, 580)">
+      <circle cx="0"   cy="0"  r="2.5"/><circle cx="14" cy="0"  r="2.5"/><circle cx="28" cy="0"  r="2.5"/><circle cx="42" cy="0"  r="2.5"/><circle cx="56" cy="0"  r="2.5"/>
+      <circle cx="0"   cy="14" r="2.5"/><circle cx="14" cy="14" r="2.5"/><circle cx="28" cy="14" r="2.5"/><circle cx="42" cy="14" r="2.5"/><circle cx="56" cy="14" r="2.5"/>
+      <circle cx="0"   cy="28" r="2.5"/><circle cx="14" cy="28" r="2.5"/><circle cx="28" cy="28" r="2.5"/><circle cx="42" cy="28" r="2.5"/><circle cx="56" cy="28" r="2.5"/>
+    </g>
+  </g>
+
+  <!-- Ambient motes drifting up through the open sky -->
+  <g fill="#8fb3e0">
+    <circle class="mote"        cx="780"  cy="300" r="4"/>
+    <circle class="mote mote-2" cx="930"  cy="220" r="3"/>
+    <circle class="mote mote-3" cx="1080" cy="360" r="5"/>
+    <circle class="mote mote-4" cx="1190" cy="250" r="3.5"/>
+    <circle class="mote mote-5" cx="860"  cy="430" r="4"/>
+  </g>
+
+  <!-- ====== DASHBOARD CARDS (top-left and mid-left) ====== -->
+
+  <!-- Card 1: Line chart -->
+  <g transform="translate(60, 150)">
+    <rect width="430" height="200" rx="14" fill="url(#cardFill)" stroke="#d8e6f5" stroke-width="1"/>
+    <rect x="22" y="20" width="120" height="6" rx="3" fill="#cfdef0"/>
+    <rect x="22" y="32" width="80"  height="4" rx="2" fill="#dfeaf5"/>
+
+    <text x="22" y="68"  font-family="Inter, sans-serif" font-size="9" fill="#9bb4cc">400</text>
+    <text x="22" y="98"  font-family="Inter, sans-serif" font-size="9" fill="#9bb4cc">300</text>
+    <text x="22" y="128" font-family="Inter, sans-serif" font-size="9" fill="#9bb4cc">200</text>
+    <text x="22" y="158" font-family="Inter, sans-serif" font-size="9" fill="#9bb4cc">100</text>
+
+    <line x1="48" y1="65"  x2="395" y2="65"  stroke="#e6eef7"/>
+    <line x1="48" y1="95"  x2="395" y2="95"  stroke="#e6eef7"/>
+    <line x1="48" y1="125" x2="395" y2="125" stroke="#e6eef7"/>
+    <line x1="48" y1="155" x2="395" y2="155" stroke="#e6eef7"/>
+
+    <polyline class="chart-line"
+              points="60,150 110,118 160,126 210,98 260,82 310,58 360,40"
+              stroke="#3f86eb" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <circle class="pulse-dot" cx="60"  cy="150" r="3.8" fill="#3f86eb"/>
+    <circle class="pulse-dot" cx="110" cy="118" r="3.8" fill="#3f86eb"/>
+    <circle class="pulse-dot" cx="160" cy="126" r="3.8" fill="#3f86eb"/>
+    <circle class="pulse-dot" cx="210" cy="98"  r="3.8" fill="#3f86eb"/>
+    <circle class="pulse-dot" cx="260" cy="82"  r="3.8" fill="#3f86eb"/>
+    <circle class="pulse-dot" cx="310" cy="58"  r="3.8" fill="#3f86eb"/>
+    <circle class="pulse-dot" cx="360" cy="40"  r="3.8" fill="#3f86eb"/>
+
+    <!-- Mini donut (top right of card) -->
+    <g transform="translate(366, 90)">
+      <circle r="22" fill="none" stroke="#e0eaf5" stroke-width="6"/>
+      <circle class="donut-arc-a" r="22" fill="none" stroke="#3f86eb" stroke-width="6"
+              stroke-dasharray="92 138" transform="rotate(-90)"/>
+    </g>
+
+    <!-- legend lines -->
+    <rect x="350" y="155" width="40" height="3" rx="1.5" fill="#cfdef0"/>
+    <rect x="350" y="165" width="28" height="3" rx="1.5" fill="#dfeaf5"/>
+  </g>
+
+  <!-- Card 2: Donut + legend -->
+  <g transform="translate(60, 380)">
+    <rect width="200" height="180" rx="14" fill="url(#cardFill)" stroke="#d8e6f5" stroke-width="1"/>
+    <!-- legend lines -->
+    <rect x="20" y="32"  width="6"  height="6" rx="1" fill="#3f86eb"/>
+    <rect x="32" y="33"  width="50" height="4" rx="2" fill="#cfdef0"/>
+    <rect x="20" y="50"  width="6"  height="6" rx="1" fill="#1f63c2"/>
+    <rect x="32" y="51"  width="50" height="4" rx="2" fill="#cfdef0"/>
+    <rect x="20" y="68"  width="6"  height="6" rx="1" fill="#cfdef0"/>
+    <rect x="32" y="69"  width="50" height="4" rx="2" fill="#dfeaf5"/>
+
+    <g transform="translate(78, 92)">
+      <circle r="42" fill="none" stroke="#e0eaf5" stroke-width="14"/>
+      <circle class="donut-arc-b" r="42" fill="none" stroke="#3f86eb" stroke-width="14"
+              stroke-dasharray="125 264" transform="rotate(-90)"/>
+      <circle r="42" fill="none" stroke="#1f63c2" stroke-width="14"
+              stroke-dasharray="70 264" stroke-dashoffset="-125" transform="rotate(-90)"/>
+    </g>
+  </g>
+
+  <!-- Card 3: Bar chart -->
+  <g transform="translate(280, 380)">
+    <rect width="210" height="180" rx="14" fill="url(#cardFill)" stroke="#d8e6f5" stroke-width="1"/>
+    <rect x="22" y="22" width="80" height="6" rx="3" fill="#cfdef0"/>
+
+    <line x1="22" y1="150" x2="190" y2="150" stroke="#e6eef7"/>
+
+    <rect class="bar-grow-1" x="42"  y="100" width="22" height="50" rx="3" fill="#cfdef0"/>
+    <rect class="bar-grow-2" x="80"  y="80"  width="22" height="70" rx="3" fill="#3f86eb"/>
+    <rect class="bar-grow-3" x="118" y="60"  width="22" height="90" rx="3" fill="#1f63c2"/>
+    <rect class="bar-grow-4" x="156" y="92"  width="22" height="58" rx="3" fill="#cfdef0"/>
+  </g>
+
+  <!-- Card 4: Profile card -->
+  <g transform="translate(280, 590)">
+    <rect width="210" height="180" rx="14" fill="url(#cardFill)" stroke="#d8e6f5" stroke-width="1"/>
+
+    <!-- avatar -->
+    <circle cx="160" cy="48" r="22" fill="#cfdef0"/>
+    <circle cx="160" cy="42" r="9" fill="#7ea3cd"/>
+    <path d="M 143,62 Q 160,49 177,62 L 177,70 L 143,70 Z" fill="#7ea3cd"/>
+
+    <!-- text lines -->
+    <rect x="22" y="36" width="100" height="6" rx="3" fill="#3f86eb"/>
+    <rect x="22" y="50" width="70"  height="4" rx="2" fill="#cfdef0"/>
+
+    <rect x="22" y="92"  width="6"   height="6" rx="1" fill="#3f86eb"/>
+    <rect x="38" y="93"  width="140" height="4" rx="2" fill="#cfdef0"/>
+
+    <rect x="22" y="116" width="6"   height="6" rx="1" fill="#3f86eb"/>
+    <rect x="38" y="117" width="120" height="4" rx="2" fill="#cfdef0"/>
+
+    <rect x="22" y="140" width="6"   height="6" rx="1" fill="#3f86eb"/>
+    <rect x="38" y="141" width="100" height="4" rx="2" fill="#cfdef0"/>
+  </g>
+
+  <!-- ====== UNIVERSITY BUILDING (bottom-left) ====== -->
+  <g transform="translate(40, 575)">
+    <!-- side trees -->
+    <g opacity="0.85">
+      <ellipse cx="-10" cy="220" rx="28" ry="40" fill="#aac6e8"/>
+      <ellipse cx="-10" cy="195" rx="22" ry="32" fill="#c0d6ee"/>
+      <ellipse cx="320" cy="220" rx="32" ry="44" fill="#aac6e8"/>
+      <ellipse cx="320" cy="190" rx="24" ry="34" fill="#c0d6ee"/>
+      <ellipse cx="370" cy="225" rx="20" ry="28" fill="#c0d6ee"/>
+    </g>
+
+    <!-- main lawn (subtle) -->
+    <rect x="0" y="240" width="320" height="20" fill="#b6d0ec" opacity="0.5"/>
+
+    <!-- main building base -->
+    <rect x="20" y="120" width="280" height="120" fill="url(#building)"/>
+
+    <!-- pediment / triangular roof -->
+    <polygon points="20,120 160,55 300,120" fill="url(#buildingDark)"/>
+    <polygon points="60,118 160,75 260,118" fill="url(#building)"/>
+
+    <!-- columns -->
+    <rect x="42"  y="135" width="14" height="105" fill="#ffffff"/>
+    <rect x="84"  y="135" width="14" height="105" fill="#ffffff"/>
+    <rect x="126" y="135" width="14" height="105" fill="#ffffff"/>
+    <rect x="170" y="135" width="14" height="105" fill="#ffffff"/>
+    <rect x="212" y="135" width="14" height="105" fill="#ffffff"/>
+    <rect x="254" y="135" width="14" height="105" fill="#ffffff"/>
+
+    <!-- column tops/bottoms -->
+    <rect x="38"  y="130" width="22" height="6" fill="#5e87b8"/>
+    <rect x="80"  y="130" width="22" height="6" fill="#5e87b8"/>
+    <rect x="122" y="130" width="22" height="6" fill="#5e87b8"/>
+    <rect x="166" y="130" width="22" height="6" fill="#5e87b8"/>
+    <rect x="208" y="130" width="22" height="6" fill="#5e87b8"/>
+    <rect x="250" y="130" width="22" height="6" fill="#5e87b8"/>
+
+    <!-- lower windows -->
+    <rect x="48"  y="200" width="14" height="38" rx="1" fill="#3f6da0" opacity="0.5"/>
+    <rect x="90"  y="200" width="14" height="38" rx="1" fill="#3f6da0" opacity="0.5"/>
+    <rect x="220" y="200" width="14" height="38" rx="1" fill="#3f6da0" opacity="0.5"/>
+    <rect x="262" y="200" width="14" height="38" rx="1" fill="#3f6da0" opacity="0.5"/>
+
+    <!-- door (centered) -->
+    <rect x="148" y="190" width="26" height="50" rx="2" fill="#3f6da0"/>
+    <rect x="154" y="195" width="14" height="30" fill="#5e87b8"/>
+
+    <!-- flag pole (extended above pediment) -->
+    <line x1="160" y1="20" x2="160" y2="55" stroke="#3f6da0" stroke-width="2"/>
+    <!-- flag (animated wave, pinned to the pole edge) -->
+    <g transform="translate(165, -10)">
+      <g class="flag">
+        <path d="M 0,0 Q 14,4 28,0 L 28,18 Q 14,22 0,18 Z" fill="#3f86eb"/>
+      </g>
+    </g>
+
+    <!-- foreground bushes -->
+    <ellipse cx="40"  cy="262" rx="20" ry="10" fill="#aac6e8" opacity="0.6"/>
+    <ellipse cx="280" cy="262" rx="22" ry="10" fill="#aac6e8" opacity="0.6"/>
+  </g>
+
+  <!-- Cluster of small bushes/trees right of building -->
+  <g opacity="0.55">
+    <ellipse cx="500" cy="780" rx="22" ry="36" fill="#aac6e8"/>
+    <ellipse cx="500" cy="755" rx="18" ry="28" fill="#c0d6ee"/>
+    <ellipse cx="540" cy="785" rx="16" ry="26" fill="#aac6e8"/>
+  </g>
+
+  <!-- ====== BOOKS + GRAD CAP + PLANT (bottom-right) ====== -->
+
+  <!-- Plant leaves (right of books) -->
+  <g class="leaf-sway-a">
+    <path d="M 1490,720 Q 1460,640 1510,580 Q 1520,640 1490,720 Z" fill="url(#leaf)" opacity="0.9"/>
+    <path d="M 1500,705 Q 1535,625 1575,580 Q 1580,650 1510,710 Z" fill="url(#leaf)" opacity="0.85"/>
+  </g>
+  <g class="leaf-sway-b">
+    <path d="M 1530,765 Q 1500,690 1550,640 Q 1565,705 1530,765 Z" fill="url(#leaf)" opacity="0.7"/>
+    <path d="M 1555,810 Q 1535,755 1575,720 Q 1585,775 1555,810 Z" fill="url(#leaf)" opacity="0.65"/>
+  </g>
+
+  <!-- Book stack -->
+  <g>
+    <!-- bottom book -->
+    <rect x="1230" y="800" width="280" height="44" rx="3" fill="url(#bookBot)"/>
+    <rect x="1230" y="800" width="280" height="6"  fill="#163e8e" opacity="0.5"/>
+    <!-- white pages strip -->
+    <rect x="1230" y="822" width="280" height="6" fill="#ffffff" opacity="0.4"/>
+
+    <!-- middle book -->
+    <rect x="1250" y="762" width="240" height="40" rx="3" fill="url(#bookMid)"/>
+    <rect x="1250" y="762" width="240" height="6"  fill="#1f4d8e" opacity="0.5"/>
+    <rect x="1250" y="784" width="240" height="4" fill="#ffffff" opacity="0.4"/>
+
+    <!-- top book -->
+    <rect x="1270" y="726" width="220" height="38" rx="3" fill="url(#bookTop)"/>
+    <rect x="1270" y="726" width="220" height="6"  fill="#3a629f" opacity="0.5"/>
+    <rect x="1270" y="746" width="220" height="4" fill="#ffffff" opacity="0.4"/>
+  </g>
+
+  <!-- Graduation cap -->
+  <g>
+    <!-- cap base / bulb under board -->
+    <ellipse cx="1380" cy="710" rx="62" ry="14" fill="url(#cap)"/>
+    <!-- mortarboard top -->
+    <polygon points="1295,690 1465,690 1430,665 1330,665" fill="url(#cap)"/>
+    <polygon points="1295,690 1465,690 1455,694 1305,694" fill="#0a1d4c"/>
+    <!-- button -->
+    <circle cx="1380" cy="678" r="3" fill="#ffd966"/>
+    <!-- tassel string + tassel (animated) -->
+    <g class="tassel">
+      <line x1="1380" y1="678" x2="1430" y2="730" stroke="#ffd966" stroke-width="1.6"/>
+      <rect x="1426" y="730" width="8" height="20" rx="2" fill="#ffd966"/>
+      <line x1="1428" y1="750" x2="1428" y2="757" stroke="#ffd966" stroke-width="1.2"/>
+      <line x1="1430" y1="750" x2="1430" y2="757" stroke="#ffd966" stroke-width="1.2"/>
+      <line x1="1432" y1="750" x2="1432" y2="757" stroke="#ffd966" stroke-width="1.2"/>
+    </g>
+  </g>
+
+  <!-- ====== BOTTOM WAVES (across full width) ====== -->
+  <g>
+    <path class="wave-drift" d="M -40,720 Q 380,680 800,720 T 1640,710 L 1640,900 L -40,900 Z"
+          fill="#cfe2ff" opacity="0.7"/>
+    <path class="wave-drift-2" d="M -40,790 Q 400,750 800,790 T 1640,780 L 1640,900 L -40,900 Z"
+          fill="#a8c8e8" opacity="0.5"/>
+    <!-- thin flowing lines -->
+    <path class="wave-drift" d="M -40,760 Q 400,720 800,760 T 1640,750"
+          stroke="#ffffff" stroke-width="1.5" fill="none" opacity="0.85"/>
+    <path class="wave-drift-2" d="M -40,810 Q 400,775 800,810 T 1640,800"
+          stroke="#ffffff" stroke-width="1.2" fill="none" opacity="0.65"/>
+    <path class="wave-drift" d="M -40,860 Q 400,825 800,860 T 1640,855"
+          stroke="#ffffff" stroke-width="1" fill="none" opacity="0.5"/>
+  </g>
+</svg>

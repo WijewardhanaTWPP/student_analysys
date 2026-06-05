@@ -9,6 +9,7 @@ const initialFormState = {
   date_of_birth: "",
   grade_level: "",
   section: "",
+  email: "",
   status: "Active"
 };
 
@@ -41,7 +42,8 @@ export default function AddStudentPage() {
           ...formData,
           gender: formData.gender || null,
           date_of_birth: formData.date_of_birth || null,
-          section: formData.section || null
+          section: formData.section || null,
+          email: formData.email.trim() || null
         })
       });
 
@@ -157,6 +159,17 @@ export default function AddStudentPage() {
                 value={formData.section}
                 onChange={handleChange}
                 placeholder="A"
+              />
+            </label>
+
+            <label className="field">
+              <span>Email</span>
+              <input
+                name="email"
+                type="email"
+                value={formData.email}
+                onChange={handleChange}
+                placeholder="student@example.com"
               />
             </label>
 

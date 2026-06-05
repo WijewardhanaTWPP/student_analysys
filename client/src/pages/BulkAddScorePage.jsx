@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import * as XLSX from "xlsx";
+import { useAuth } from "../context/AuthContext";
 
 const SCORE_TYPES = [
   { value: "assignments_avg",      label: "Assignments Average",  range: "0 – 100", max: 100 },
@@ -117,6 +118,9 @@ function IconDownload() {
 export default function BulkAddScorePage() {
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const isLecturer = user?.role === "lecturer";
 
   const [courses, setCourses] = useState([]);
   const [terms, setTerms] = useState([]);
@@ -150,8 +154,32 @@ export default function BulkAddScorePage() {
         ]);
         if (!coursesRes.ok) throw new Error(coursesData.message || "Failed to load courses");
         if (!termsRes.ok) throw new Error(termsData.message || "Failed to load terms");
-        setCourses(coursesData);
+
+        // Lecturers may only enter scores for the courses they teach, so limit
+        // the picker to those (the server enforces this too).
+        let courseList = Array.isArray(coursesData) ? coursesData : [];
+        if (isLecturer && user?.lecturer_id) {
+          try {
+            const meRes = await fetch(`/api/lecturers/${user.lecturer_id}`);
+            if (meRes.ok) {
+              const me = await meRes.json();
+              const allowed = new Set((me.courses ?? []).map((c) => Number(c.course_id)));
+              courseList = courseList.filter((c) => allowed.has(Number(c.course_id)));
+            }
+          } catch {
+            /* fall back to the full list; the server still blocks other courses */
+          }
+        }
+
+        setCourses(courseList);
         setTerms(termsData);
+
+        // Pre-select a course passed via ?course=ID (e.g. from the dashboard).
+        const requested = Number(searchParams.get("course"));
+        if (requested && courseList.some((c) => Number(c.course_id) === requested)) {
+          setFormData((prev) => ({ ...prev, course_id: String(requested) }));
+        }
+
         setDataStatus("success");
       } catch (err) {
         setDataError(err.message);
@@ -159,6 +187,7 @@ export default function BulkAddScorePage() {
       }
     }
     loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const validRows = rows.filter((r) => r.isValid);
@@ -375,8 +404,11 @@ export default function BulkAddScorePage() {
           </p>
         </div>
         <div className="header-actions">
-          <Link className="secondary-button button-tone-amber" to="/students">
-            Back to Student List
+          <Link
+            className="secondary-button button-tone-amber"
+            to={isLecturer ? "/teaching" : "/students"}
+          >
+            {isLecturer ? "Back to Dashboard" : "Back to Student List"}
           </Link>
         </div>
       </header>
@@ -389,6 +421,7 @@ export default function BulkAddScorePage() {
 
       {dataStatus !== "error" && stage === "setup" && (
         <SetupStage
+          isLecturer={isLecturer}
           courses={courses}
           terms={terms}
           dataStatus={dataStatus}
@@ -444,7 +477,7 @@ export default function BulkAddScorePage() {
 
 // ─── Setup Stage ───────────────────────────────────────────────────────────────
 function SetupStage({
-  courses, terms, dataStatus, formData, selectedScoreType,
+  isLecturer, courses, terms, dataStatus, formData, selectedScoreType,
   onChange, isDragging, fileName, rawRows, parseError, reviewError,
   isReviewing, canReview, fileInputRef, onFileInput, onDrop,
   onDragOver, onDragLeave, onBrowse, onDownloadTemplate, onReview
@@ -515,7 +548,9 @@ function SetupStage({
 
         {courses.length === 0 && dataStatus === "success" && (
           <p className="status-message form-message" style={{ marginTop: 12 }}>
-            No courses found. Add a course before importing scores.
+            {isLecturer
+              ? "You have no courses assigned yet. Ask an admin to assign you courses before importing scores."
+              : "No courses found. Add a course before importing scores."}
           </p>
         )}
         {terms.length === 0 && dataStatus === "success" && (

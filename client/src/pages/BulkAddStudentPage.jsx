@@ -26,12 +26,16 @@ const COLUMN_MAP = {
   "grade_level": "grade_level",
   "Section": "section",
   "section": "section",
+  "Email": "email",
+  "E-mail": "email",
+  "email": "email",
   "Status": "status",
   "status": "status"
 };
 
 const VALID_GENDERS = new Set(["Male", "Female", "Other"]);
 const VALID_STATUSES = new Set(["Active", "Inactive", "Graduated"]);
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // ─── Validation ───────────────────────────────────────────────────────────────
 function validateRow(rawData, rowIndex, seenAdmNos) {
@@ -43,8 +47,13 @@ function validateRow(rawData, rowIndex, seenAdmNos) {
   const grade_level = rawData.grade_level?.toString().trim() || "";
   const gender = rawData.gender?.toString().trim() || "";
   const section = rawData.section?.toString().trim() || "";
+  const email = rawData.email?.toString().trim() || "";
   const statusRaw = rawData.status?.toString().trim() || "";
   const status = statusRaw || "Active";
+
+  if (email && !EMAIL_PATTERN.test(email)) {
+    errors.push(`Email "${email}" is not a valid email address`);
+  }
 
   if (!admission_no) errors.push("Admission No is required");
   else if (admission_no.length > 30) errors.push("Admission No exceeds 30 characters");
@@ -104,6 +113,7 @@ function validateRow(rawData, rowIndex, seenAdmNos) {
       date_of_birth,
       grade_level,
       section: section || null,
+      email: email || null,
       status
     },
     errors,
@@ -152,13 +162,14 @@ function downloadTemplate() {
     "Date of Birth",
     "Grade Level",
     "Section",
+    "Email",
     "Status"
   ];
 
   const examples = [
-    ["ADM001", "John", "Perera", "Male", "2005-03-15", "Grade 10", "A", "Active"],
-    ["ADM002", "Sarah", "Fernando", "Female", "2006-07-22", "Grade 11", "B", "Active"],
-    ["ADM003", "Michael", "Silva", "Male", "2005-11-08", "Grade 10", "A", "Active"]
+    ["ADM001", "John", "Perera", "Male", "2005-03-15", "Grade 10", "A", "john.perera@example.com", "Active"],
+    ["ADM002", "Sarah", "Fernando", "Female", "2006-07-22", "Grade 11", "B", "sarah.fernando@example.com", "Active"],
+    ["ADM003", "Michael", "Silva", "Male", "2005-11-08", "Grade 10", "A", "", "Active"]
   ];
 
   const ws = XLSX.utils.aoa_to_sheet([headers, ...examples]);
@@ -170,6 +181,7 @@ function downloadTemplate() {
     { wch: 15 },
     { wch: 14 },
     { wch: 10 },
+    { wch: 28 },
     { wch: 12 }
   ];
 
@@ -474,7 +486,7 @@ function UploadStage({
           <p className="bulk-step-desc">
             Required columns: <strong>Admission No</strong>, <strong>First Name</strong>,{" "}
             <strong>Last Name</strong>, <strong>Grade Level</strong>. Optional: Gender, Date of
-            Birth, Section, Status.
+            Birth, Section, Email, Status.
           </p>
         </div>
 
@@ -601,6 +613,7 @@ function PreviewStage({ rows, validRows, invalidRows, fileName, importError, onI
                 <th>Date of Birth</th>
                 <th>Grade Level</th>
                 <th>Section</th>
+                <th>Email</th>
                 <th>Status</th>
                 <th>Validation</th>
               </tr>
@@ -631,6 +644,9 @@ function PreviewStage({ rows, validRows, invalidRows, fileName, importError, onI
                   </td>
                   <td data-label="Section">
                     {row.data.section || <span className="table-cell-muted">—</span>}
+                  </td>
+                  <td data-label="Email">
+                    {row.data.email || <span className="table-cell-muted">—</span>}
                   </td>
                   <td data-label="Status">
                     <span

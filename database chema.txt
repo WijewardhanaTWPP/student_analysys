@@ -100,3 +100,84 @@ CREATE TABLE predictions (
         FOREIGN KEY (performance_id) REFERENCES student_course_performance(performance_id)
         ON DELETE CASCADE ON UPDATE CASCADE
 );
+
+CREATE TABLE email_alerts (
+  alert_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+
+  student_id BIGINT UNSIGNED NOT NULL,
+  performance_id BIGINT UNSIGNED NULL,
+
+  recipient_email VARCHAR(255) NOT NULL,
+  subject_line VARCHAR(255) NOT NULL,
+
+  high_risk_courses JSON NOT NULL,
+
+  status ENUM('sent','failed') NOT NULL,
+
+  error_message TEXT NULL,
+
+  sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+
+  INDEX idx_student_sent (student_id, sent_at),
+
+  FOREIGN KEY (student_id)
+    REFERENCES students(student_id)
+    ON DELETE CASCADE
+);
+
+ALTER TABLE students
+ADD COLUMN email VARCHAR(255) NULL AFTER section;
+
+CREATE TABLE lecturers (
+    lecturer_id    BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    employee_no    VARCHAR(30)  NOT NULL UNIQUE,
+    first_name     VARCHAR(100) NOT NULL,
+    last_name      VARCHAR(100) NOT NULL,
+    title          VARCHAR(50)  DEFAULT NULL,   -- e.g. Professor, Senior Lecturer, Lecturer
+    email          VARCHAR(255) NOT NULL UNIQUE,
+    phone          VARCHAR(30)  DEFAULT NULL,
+    department     VARCHAR(100) DEFAULT NULL,
+    specialization VARCHAR(150) DEFAULT NULL,
+    hire_date      DATE         DEFAULT NULL,
+    status         ENUM('Active','Inactive') NOT NULL DEFAULT 'Active',
+    created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+-- A lecturer teaches many courses, and a course may be taught by many
+-- lecturers (many-to-many). The composite PK prevents duplicate assignments.
+CREATE TABLE lecturer_courses (
+    lecturer_id BIGINT UNSIGNED NOT NULL,
+    course_id   BIGINT UNSIGNED NOT NULL,
+    assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (lecturer_id, course_id),
+    KEY idx_lc_course (course_id),
+
+    CONSTRAINT fk_lc_lecturer
+        FOREIGN KEY (lecturer_id) REFERENCES lecturers(lecturer_id)
+        ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_lc_course
+        FOREIGN KEY (course_id) REFERENCES courses(course_id)
+        ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+CREATE TABLE users (
+    user_id       BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    email         VARCHAR(255) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) DEFAULT NULL,   -- NULL = pending: lecturer must set it on first login
+    role          ENUM('admin','lecturer','student') NOT NULL,
+    student_id    BIGINT UNSIGNED DEFAULT NULL UNIQUE,
+    lecturer_id   BIGINT UNSIGNED DEFAULT NULL UNIQUE,
+    is_active     BOOLEAN NOT NULL DEFAULT TRUE,
+    last_login_at TIMESTAMP NULL DEFAULT NULL,
+    created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_users_student
+        FOREIGN KEY (student_id) REFERENCES students(student_id)
+        ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT fk_users_lecturer
+        FOREIGN KEY (lecturer_id) REFERENCES lecturers(lecturer_id)
+        ON DELETE CASCADE ON UPDATE CASCADE
+);

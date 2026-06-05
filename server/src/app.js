@@ -5,6 +5,14 @@ const cors = require("cors");
 const axios = require("axios");
 const pool = require("./db");
 const { estimateFinalScore, estimateFinalScoreDetails } = require("./finalScoreRules");
+const {
+  isValidEmail,
+  sendHighRiskAlert,
+  fetchHighRiskCoursesForStudent,
+  fetchStudentById,
+  getLastAlertSentAt
+} = require("./emailService");
+const { hashPassword, verifyPassword, signToken, requireAuth } = require("./auth");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -14,6 +22,247 @@ const hasClientBuild = fs.existsSync(path.join(clientDistPath, "index.html"));
 
 app.use(cors());
 app.use(express.json());
+
+// --- Authentication gate -------------------------------------------------
+// Every /api route requires a valid session except the login endpoint itself.
+const PUBLIC_API_PATHS = new Set(["/auth/login", "/auth/lecturer/set-password"]);
+
+app.use("/api", (req, res, next) => {
+  if (req.method === "OPTIONS") return next();
+  if (PUBLIC_API_PATHS.has(req.path)) return next();
+  return requireAuth(req, res, next);
+});
+
+// Paths a lecturer may write to. Course-ownership (the lecturer may only touch
+// courses they teach) is enforced inside each handler via assertLecturerOwnsCourse.
+function isLecturerWritablePath(path) {
+  return (
+    path === "/performance" ||
+    /^\/performance\/\d+$/.test(path) ||
+    path === "/performance/check-bulk-score" ||
+    path === "/performance/bulk-score" ||
+    /^\/predictions\/\d+$/.test(path)
+  );
+}
+
+// Role-based authorization (defense-in-depth; the client also routes by role):
+//   admin    — full access
+//   lecturer — read everything; write only performance/predictions for own courses
+//   student  — read-only, scoped to their own record plus shared reference lists
+app.use("/api", (req, res, next) => {
+  if (PUBLIC_API_PATHS.has(req.path)) return next();
+  if (req.path === "/auth/me" || req.path === "/auth/logout") return next();
+  if (!req.user) return next();
+
+  if (req.user.role === "admin") return next();
+
+  if (req.user.role === "lecturer") {
+    if (req.method === "GET") return next(); // may view students, scores, courses, etc.
+    if (isLecturerWritablePath(req.path)) return next(); // ownership checked in handler
+    return res.status(403).json({
+      message:
+        "Lecturers can view data and manage scores for their own courses, but cannot perform this action."
+    });
+  }
+
+  if (req.user.role === "student") {
+    if (req.method !== "GET") {
+      return res.status(403).json({ message: "Students have read-only access." });
+    }
+    const studentId = String(req.user.student_id ?? "");
+    const ownRecord = studentId && new RegExp(`^/students/${studentId}(?:/|$)`).test(req.path);
+    if (ownRecord || req.path === "/courses" || req.path === "/terms") {
+      return next();
+    }
+    return res.status(403).json({ message: "You can only view your own student record." });
+  }
+
+  return res.status(403).json({ message: "Your account role has no access." });
+});
+
+// Course-ownership guard for lecturers. Returns true (and sends a 403) when the
+// signed-in lecturer does NOT teach the given course; returns false otherwise.
+// For admins (or any non-lecturer) it is a no-op that allows the action.
+async function assertLecturerOwnsCourse(req, res, courseId) {
+  if (!req.user || req.user.role !== "lecturer") return false;
+  if (!req.user.lecturer_id) {
+    res.status(403).json({ message: "Your account is not linked to a lecturer profile." });
+    return true;
+  }
+  const [rows] = await pool.execute(
+    "SELECT 1 FROM lecturer_courses WHERE lecturer_id = ? AND course_id = ? LIMIT 1",
+    [req.user.lecturer_id, courseId]
+  );
+  if (!rows[0]) {
+    res.status(403).json({ message: "You can only manage scores for courses you teach." });
+    return true;
+  }
+  return false;
+}
+
+// --- Authentication endpoints --------------------------------------------
+// Builds the safe, client-facing user object (never includes the password hash)
+// and enriches it with a display name from the linked admin/student row.
+async function loadUserProfile(userRow) {
+  const profile = {
+    user_id: userRow.user_id,
+    email: userRow.email,
+    role: userRow.role,
+    student_id: userRow.student_id ?? null,
+    lecturer_id: userRow.lecturer_id ?? null,
+    name: userRow.email
+  };
+
+  try {
+    if ((userRow.role === "admin" || userRow.role === "lecturer") && userRow.lecturer_id) {
+      const [rows] = await pool.execute(
+        "SELECT first_name, last_name, department FROM lecturers WHERE lecturer_id = ?",
+        [userRow.lecturer_id]
+      );
+      if (rows[0]) {
+        profile.name = `${rows[0].first_name} ${rows[0].last_name}`.trim() || userRow.email;
+        profile.department = rows[0].department || null;
+      }
+    } else if (userRow.role === "student" && userRow.student_id) {
+      const [rows] = await pool.execute(
+        "SELECT first_name, last_name, grade_level FROM students WHERE student_id = ?",
+        [userRow.student_id]
+      );
+      if (rows[0]) {
+        profile.name = `${rows[0].first_name} ${rows[0].last_name}`.trim() || userRow.email;
+        profile.grade_level = rows[0].grade_level || null;
+      }
+    }
+  } catch (_error) {
+    // Non-fatal: fall back to the email as the display name.
+  }
+
+  return profile;
+}
+
+app.post("/api/auth/login", async (req, res) => {
+  const { email, password } = req.body || {};
+
+  if (isMissing(email) || isMissing(password)) {
+    return res.status(400).json({ message: "Email and password are required." });
+  }
+
+  const normalizedEmail = String(email).trim().toLowerCase();
+
+  try {
+    const [rows] = await pool.execute(
+      `SELECT user_id, email, password_hash, role, student_id, lecturer_id, is_active
+         FROM users WHERE email = ? LIMIT 1`,
+      [normalizedEmail]
+    );
+
+    const userRow = rows[0];
+    // One generic message so we never reveal which emails are registered.
+    const rejectInvalid = () => res.status(401).json({ message: "Invalid email or password." });
+
+    if (!userRow) {
+      return rejectInvalid();
+    }
+
+    const passwordOk = await verifyPassword(password, userRow.password_hash);
+    if (!passwordOk) {
+      return rejectInvalid();
+    }
+
+    if (!userRow.is_active) {
+      return res
+        .status(403)
+        .json({ message: "This account is deactivated. Please contact an administrator." });
+    }
+
+    await pool.execute("UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE user_id = ?", [
+      userRow.user_id
+    ]);
+
+    const token = signToken(userRow);
+    const user = await loadUserProfile(userRow);
+
+    return res.json({ token, user });
+  } catch (error) {
+    return res.status(500).json({ message: "Login failed.", error: error.message });
+  }
+});
+
+app.get("/api/auth/me", async (req, res) => {
+  try {
+    const [rows] = await pool.execute(
+      `SELECT user_id, email, role, student_id, lecturer_id, is_active
+         FROM users WHERE user_id = ? LIMIT 1`,
+      [req.user.sub]
+    );
+
+    const userRow = rows[0];
+    if (!userRow || !userRow.is_active) {
+      return res.status(401).json({ message: "Session is no longer valid." });
+    }
+
+    const user = await loadUserProfile(userRow);
+    return res.json({ user });
+  } catch (error) {
+    return res.status(500).json({ message: "Failed to load session.", error: error.message });
+  }
+});
+
+app.post("/api/auth/logout", (_req, res) => {
+  // Tokens are stateless; the client simply discards it. This endpoint exists
+  // for client symmetry and as a hook for future server-side revocation.
+  return res.json({ message: "Logged out." });
+});
+
+// Public: a lecturer activates their account by setting a password on first sign-in.
+// Allowed only when a lecturer account exists for the email and has no password yet
+// (the admin created the lecturer, which provisioned a pending account).
+app.post("/api/auth/lecturer/set-password", async (req, res) => {
+  const { email, password } = req.body || {};
+
+  if (isMissing(email) || isMissing(password)) {
+    return res.status(400).json({ message: "Email and a new password are required." });
+  }
+  if (String(password).length < 8) {
+    return res.status(400).json({ message: "Password must be at least 8 characters." });
+  }
+
+  const normalizedEmail = String(email).trim().toLowerCase();
+
+  try {
+    const [rows] = await pool.execute(
+      "SELECT user_id, password_hash, is_active FROM users WHERE email = ? AND role = 'lecturer' LIMIT 1",
+      [normalizedEmail]
+    );
+    const user = rows[0];
+
+    if (!user) {
+      return res
+        .status(404)
+        .json({ message: "No lecturer account found for this email. Ask your admin to add you first." });
+    }
+    if (user.password_hash) {
+      return res
+        .status(409)
+        .json({ message: "Your password is already set. Please sign in instead." });
+    }
+    if (!user.is_active) {
+      return res
+        .status(403)
+        .json({ message: "This account is deactivated. Please contact an administrator." });
+    }
+
+    const passwordHash = await hashPassword(password);
+    await pool.execute("UPDATE users SET password_hash = ? WHERE user_id = ?", [
+      passwordHash,
+      user.user_id
+    ]);
+
+    return res.json({ message: "Password set. You can now sign in." });
+  } catch (error) {
+    return res.status(500).json({ message: "Failed to set password.", error: error.message });
+  }
+});
 
 function isMissing(value) {
   return value === undefined || value === null || value === "";
@@ -281,6 +530,12 @@ async function requestPredictionForPerformance(performance) {
 }
 
 async function savePrediction(performanceId, prediction) {
+  const [[existing]] = await pool.execute(
+    "SELECT predicted_risk_label FROM predictions WHERE performance_id = ?",
+    [performanceId]
+  );
+  const previousLabel = existing ? String(existing.predicted_risk_label).toLowerCase() : null;
+
   await pool.execute(
     `
       INSERT INTO predictions
@@ -313,6 +568,33 @@ async function savePrediction(performanceId, prediction) {
       prediction.model_version
     ]
   );
+
+  const newLabel = String(prediction.predicted_risk_label).toLowerCase();
+  if (newLabel === "high" && previousLabel !== "high") {
+    triggerHighRiskAlert(performanceId).catch(() => {});
+  }
+}
+
+async function triggerHighRiskAlert(performanceId) {
+  const [rows] = await pool.execute(
+    `SELECT s.student_id
+     FROM student_course_performance p
+     INNER JOIN enrollments e ON p.enrollment_id = e.enrollment_id
+     INNER JOIN students s ON e.student_id = s.student_id
+     WHERE p.performance_id = ?`,
+    [performanceId]
+  );
+
+  const studentId = rows[0]?.student_id;
+  if (!studentId) return;
+
+  const student = await fetchStudentById(studentId);
+  if (!student || !isValidEmail(student.email)) return;
+
+  const highRiskCourses = await fetchHighRiskCoursesForStudent(studentId);
+  if (highRiskCourses.length === 0) return;
+
+  await sendHighRiskAlert({ student, highRiskCourses, performanceId });
 }
 
 async function ensurePredictedFinalScoreColumn() {
@@ -478,17 +760,23 @@ app.post("/api/students", async (req, res) => {
     date_of_birth = null,
     grade_level,
     section = null,
+    email = null,
     status = "Active"
   } = req.body;
+
+  const normalizedEmail = email ? String(email).trim() : null;
+  if (normalizedEmail && !isValidEmail(normalizedEmail)) {
+    return res.status(400).json({ message: "email must be a valid email address" });
+  }
 
   try {
     const [result] = await pool.execute(
       `
         INSERT INTO students
-          (admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          (admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, email, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
-      [admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, status]
+      [admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, normalizedEmail, status]
     );
 
     const [rows] = await pool.execute("SELECT * FROM students WHERE student_id = ?", [
@@ -549,6 +837,7 @@ app.post("/api/students/bulk", async (req, res) => {
       date_of_birth = null,
       grade_level,
       section = null,
+      email = null,
       status = "Active"
     } = student;
 
@@ -566,12 +855,24 @@ app.post("/api/students/bulk", async (req, res) => {
       continue;
     }
 
+    const normalizedEmail = email ? String(email).trim() : null;
+    if (normalizedEmail && !isValidEmail(normalizedEmail)) {
+      failed.push({
+        rowIndex: index,
+        admission_no,
+        first_name,
+        last_name,
+        reason: `Email "${normalizedEmail}" is not a valid email address`
+      });
+      continue;
+    }
+
     try {
       const [result] = await pool.execute(
         `INSERT INTO students
-          (admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, status]
+          (admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, email, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [admission_no, first_name, last_name, gender, date_of_birth, grade_level, section, normalizedEmail, status]
       );
 
       const [rows] = await pool.execute("SELECT * FROM students WHERE student_id = ?", [
@@ -701,6 +1002,509 @@ app.post("/api/courses", async (req, res) => {
       message: "Failed to create course",
       error: error.message
     });
+  }
+});
+
+// --- Lecturers (teaching staff) -------------------------------------------
+// Admin-only by virtue of the role gate above: students are never allowed on
+// /api/lecturers. A lecturer can be assigned many courses (many-to-many via
+// the lecturer_courses table).
+const LECTURER_STATUSES = new Set(["Active", "Inactive"]);
+
+// Turns a raw course_ids payload into a clean, deduped list of positive ints.
+function normalizeCourseIds(rawCourseIds) {
+  if (!Array.isArray(rawCourseIds)) return [];
+  const seen = new Set();
+  for (const value of rawCourseIds) {
+    const id = Number(value);
+    if (Number.isInteger(id) && id > 0) seen.add(id);
+  }
+  return [...seen];
+}
+
+// Loads the courses currently assigned to a single lecturer.
+async function fetchCoursesForLecturer(lecturerId) {
+  const [rows] = await pool.execute(
+    `SELECT c.course_id, c.course_code, c.course_name, c.status
+       FROM lecturer_courses lc
+       JOIN courses c ON c.course_id = lc.course_id
+      WHERE lc.lecturer_id = ?
+      ORDER BY c.course_code ASC`,
+    [lecturerId]
+  );
+  return rows;
+}
+
+// Returns a single lecturer enriched with its assigned courses and login-account
+// status, or null when the lecturer does not exist.
+async function fetchLecturerWithCourses(lecturerId) {
+  const [rows] = await pool.execute("SELECT * FROM lecturers WHERE lecturer_id = ?", [lecturerId]);
+  if (!rows[0]) return null;
+  const courses = await fetchCoursesForLecturer(lecturerId);
+  const [accounts] = await pool.execute(
+    "SELECT email, role, is_active, (password_hash IS NOT NULL) AS password_set FROM users WHERE lecturer_id = ? LIMIT 1",
+    [lecturerId]
+  );
+  const account = accounts[0] || null;
+  return {
+    ...rows[0],
+    courses,
+    has_account: Boolean(account),
+    account_email: account ? account.email : null,
+    account_role: account ? account.role : null,
+    account_password_set: account ? Boolean(account.password_set) : false
+  };
+}
+
+// Best-effort: provision a pending login (no password) for a lecturer so they can
+// activate it themselves on first sign-in. Skips silently if the lecturer already
+// has an account or the email is taken by another user.
+async function ensurePendingLecturerAccount(lecturerId, email) {
+  try {
+    const [existing] = await pool.execute(
+      "SELECT user_id FROM users WHERE lecturer_id = ? LIMIT 1",
+      [lecturerId]
+    );
+    if (existing[0]) return;
+    await pool.execute(
+      "INSERT INTO users (email, password_hash, role, lecturer_id, is_active) VALUES (?, NULL, 'lecturer', ?, 1)",
+      [String(email).trim().toLowerCase(), lecturerId]
+    );
+  } catch (_error) {
+    // Email already used by another account, etc. — admin can resolve from the edit page.
+  }
+}
+
+// Validates that every requested course id exists; returns the invalid ones.
+async function findMissingCourseIds(courseIds) {
+  if (courseIds.length === 0) return [];
+  const placeholders = courseIds.map(() => "?").join(", ");
+  const [rows] = await pool.execute(
+    `SELECT course_id FROM courses WHERE course_id IN (${placeholders})`,
+    courseIds
+  );
+  const existing = new Set(rows.map((r) => Number(r.course_id)));
+  return courseIds.filter((id) => !existing.has(id));
+}
+
+app.get("/api/lecturers", async (_req, res) => {
+  try {
+    const [lecturers] = await pool.execute(
+      "SELECT * FROM lecturers ORDER BY created_at DESC, lecturer_id DESC"
+    );
+
+    // One extra query gathers every assignment, then we group them in memory.
+    const [assignments] = await pool.execute(
+      `SELECT lc.lecturer_id, c.course_id, c.course_code, c.course_name, c.status
+         FROM lecturer_courses lc
+         JOIN courses c ON c.course_id = lc.course_id
+        ORDER BY c.course_code ASC`
+    );
+
+    // Which lecturers have a login account (and of what role / activation state).
+    const [accounts] = await pool.execute(
+      "SELECT lecturer_id, email, role, is_active, (password_hash IS NOT NULL) AS password_set FROM users WHERE lecturer_id IS NOT NULL"
+    );
+    const accountByLecturer = new Map(accounts.map((a) => [a.lecturer_id, a]));
+
+    const coursesByLecturer = new Map();
+    for (const row of assignments) {
+      const list = coursesByLecturer.get(row.lecturer_id) || [];
+      list.push({
+        course_id: row.course_id,
+        course_code: row.course_code,
+        course_name: row.course_name,
+        status: row.status
+      });
+      coursesByLecturer.set(row.lecturer_id, list);
+    }
+
+    const withCourses = lecturers.map((lecturer) => {
+      const courses = coursesByLecturer.get(lecturer.lecturer_id) || [];
+      const account = accountByLecturer.get(lecturer.lecturer_id) || null;
+      return {
+        ...lecturer,
+        courses,
+        course_count: courses.length,
+        has_account: Boolean(account),
+        account_email: account ? account.email : null,
+        account_role: account ? account.role : null,
+        account_password_set: account ? Boolean(account.password_set) : false
+      };
+    });
+
+    res.json(withCourses);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to fetch lecturers", error: error.message });
+  }
+});
+
+app.get("/api/lecturers/:lecturerId", async (req, res) => {
+  const lecturerId = Number(req.params.lecturerId);
+
+  if (!Number.isInteger(lecturerId) || lecturerId <= 0) {
+    return res.status(400).json({ message: "lecturerId must be a valid positive integer" });
+  }
+
+  try {
+    const lecturer = await fetchLecturerWithCourses(lecturerId);
+    if (!lecturer) {
+      return res.status(404).json({ message: "Lecturer not found" });
+    }
+    res.json(lecturer);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to fetch lecturer", error: error.message });
+  }
+});
+
+app.post("/api/lecturers", async (req, res) => {
+  const required = ["employee_no", "first_name", "last_name", "email"];
+  const validation = validateRequiredFields(req.body, required);
+
+  if (!validation.isValid) {
+    return res.status(400).json({
+      message: "Missing required lecturer fields",
+      missingFields: validation.missingFields
+    });
+  }
+
+  const {
+    employee_no,
+    first_name,
+    last_name,
+    title = null,
+    email,
+    phone = null,
+    department = null,
+    specialization = null,
+    hire_date = null,
+    status = "Active"
+  } = req.body;
+
+  const normalizedEmail = String(email).trim();
+  if (!isValidEmail(normalizedEmail)) {
+    return res.status(400).json({ message: "email must be a valid email address" });
+  }
+  if (!LECTURER_STATUSES.has(status)) {
+    return res.status(400).json({ message: "status must be 'Active' or 'Inactive'" });
+  }
+
+  const courseIds = normalizeCourseIds(req.body.course_ids);
+
+  let connection;
+  try {
+    const missing = await findMissingCourseIds(courseIds);
+    if (missing.length > 0) {
+      return res
+        .status(400)
+        .json({ message: `Unknown course id(s): ${missing.join(", ")}`, invalidCourseIds: missing });
+    }
+
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    const [result] = await connection.execute(
+      `INSERT INTO lecturers
+        (employee_no, first_name, last_name, title, email, phone, department, specialization, hire_date, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        employee_no,
+        first_name,
+        last_name,
+        title || null,
+        normalizedEmail,
+        phone || null,
+        department || null,
+        specialization || null,
+        hire_date || null,
+        status
+      ]
+    );
+
+    const lecturerId = result.insertId;
+
+    for (const courseId of courseIds) {
+      await connection.execute(
+        "INSERT INTO lecturer_courses (lecturer_id, course_id) VALUES (?, ?)",
+        [lecturerId, courseId]
+      );
+    }
+
+    await connection.commit();
+
+    // Adding a lecturer (with an email) provisions a pending login they activate
+    // themselves at the lecturer login by setting a password.
+    await ensurePendingLecturerAccount(lecturerId, normalizedEmail);
+
+    const lecturer = await fetchLecturerWithCourses(lecturerId);
+    res.status(201).json(lecturer);
+  } catch (error) {
+    if (connection) await connection.rollback();
+    const statusCode = error.code === "ER_DUP_ENTRY" ? 409 : 500;
+    const message =
+      error.code === "ER_DUP_ENTRY"
+        ? "A lecturer with that employee number or email already exists."
+        : "Failed to create lecturer";
+    res.status(statusCode).json({ message, error: error.message });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.put("/api/lecturers/:lecturerId", async (req, res) => {
+  const lecturerId = Number(req.params.lecturerId);
+
+  if (!Number.isInteger(lecturerId) || lecturerId <= 0) {
+    return res.status(400).json({ message: "lecturerId must be a valid positive integer" });
+  }
+
+  const required = ["employee_no", "first_name", "last_name", "email"];
+  const validation = validateRequiredFields(req.body, required);
+  if (!validation.isValid) {
+    return res.status(400).json({
+      message: "Missing required lecturer fields",
+      missingFields: validation.missingFields
+    });
+  }
+
+  const {
+    employee_no,
+    first_name,
+    last_name,
+    title = null,
+    email,
+    phone = null,
+    department = null,
+    specialization = null,
+    hire_date = null,
+    status = "Active"
+  } = req.body;
+
+  const normalizedEmail = String(email).trim();
+  if (!isValidEmail(normalizedEmail)) {
+    return res.status(400).json({ message: "email must be a valid email address" });
+  }
+  if (!LECTURER_STATUSES.has(status)) {
+    return res.status(400).json({ message: "status must be 'Active' or 'Inactive'" });
+  }
+
+  // Only touch course assignments when the client actually sends a list.
+  const hasCourseUpdate = Array.isArray(req.body.course_ids);
+  const courseIds = normalizeCourseIds(req.body.course_ids);
+
+  let connection;
+  try {
+    const [existing] = await pool.execute(
+      "SELECT lecturer_id FROM lecturers WHERE lecturer_id = ?",
+      [lecturerId]
+    );
+    if (!existing[0]) {
+      return res.status(404).json({ message: "Lecturer not found" });
+    }
+
+    if (hasCourseUpdate) {
+      const missing = await findMissingCourseIds(courseIds);
+      if (missing.length > 0) {
+        return res
+          .status(400)
+          .json({ message: `Unknown course id(s): ${missing.join(", ")}`, invalidCourseIds: missing });
+      }
+    }
+
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    await connection.execute(
+      `UPDATE lecturers
+          SET employee_no = ?, first_name = ?, last_name = ?, title = ?, email = ?,
+              phone = ?, department = ?, specialization = ?, hire_date = ?, status = ?
+        WHERE lecturer_id = ?`,
+      [
+        employee_no,
+        first_name,
+        last_name,
+        title || null,
+        normalizedEmail,
+        phone || null,
+        department || null,
+        specialization || null,
+        hire_date || null,
+        status,
+        lecturerId
+      ]
+    );
+
+    if (hasCourseUpdate) {
+      // Replace the whole set: clear then re-insert the requested courses.
+      await connection.execute("DELETE FROM lecturer_courses WHERE lecturer_id = ?", [lecturerId]);
+      for (const courseId of courseIds) {
+        await connection.execute(
+          "INSERT INTO lecturer_courses (lecturer_id, course_id) VALUES (?, ?)",
+          [lecturerId, courseId]
+        );
+      }
+    }
+
+    await connection.commit();
+
+    const lecturer = await fetchLecturerWithCourses(lecturerId);
+    res.json(lecturer);
+  } catch (error) {
+    if (connection) await connection.rollback();
+    const statusCode = error.code === "ER_DUP_ENTRY" ? 409 : 500;
+    const message =
+      error.code === "ER_DUP_ENTRY"
+        ? "A lecturer with that employee number or email already exists."
+        : "Failed to update lecturer";
+    res.status(statusCode).json({ message, error: error.message });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+app.delete("/api/lecturers/:lecturerId", async (req, res) => {
+  const lecturerId = Number(req.params.lecturerId);
+
+  if (!Number.isInteger(lecturerId) || lecturerId <= 0) {
+    return res.status(400).json({ message: "lecturerId must be a valid positive integer" });
+  }
+
+  try {
+    const [existing] = await pool.execute(
+      "SELECT lecturer_id FROM lecturers WHERE lecturer_id = ?",
+      [lecturerId]
+    );
+    if (!existing[0]) {
+      return res.status(404).json({ message: "Lecturer not found" });
+    }
+
+    // Guard: only block when an ADMIN account is linked to this lecturer — the
+    // users.lecturer_id FK cascades, so deleting would also delete that admin
+    // login. A plain lecturer login is expected to be removed along with the
+    // lecturer, so it cascades freely.
+    const [linkedAdmins] = await pool.execute(
+      "SELECT user_id, email FROM users WHERE lecturer_id = ? AND role <> 'lecturer'",
+      [lecturerId]
+    );
+    if (linkedAdmins[0]) {
+      return res.status(409).json({
+        message: `This lecturer is linked to the admin account "${linkedAdmins[0].email}". Remove or reassign that account before deleting the lecturer.`
+      });
+    }
+
+    // ON DELETE CASCADE cleans up the lecturer's course assignments and any
+    // pending/active lecturer login automatically.
+    await pool.execute("DELETE FROM lecturers WHERE lecturer_id = ?", [lecturerId]);
+    res.json({ message: "Lecturer deleted", lecturer_id: lecturerId });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to delete lecturer", error: error.message });
+  }
+});
+
+// Enable a login for a lecturer (admin-only). This creates a PENDING account
+// (no password); the lecturer sets their own password on first sign-in at the
+// lecturer login. Lecturers created via POST /api/lecturers already get one
+// automatically — this is mainly for lecturers added before the feature existed.
+app.post("/api/lecturers/:lecturerId/account", async (req, res) => {
+  const lecturerId = Number(req.params.lecturerId);
+
+  if (!Number.isInteger(lecturerId) || lecturerId <= 0) {
+    return res.status(400).json({ message: "lecturerId must be a valid positive integer" });
+  }
+
+  try {
+    const [lecturers] = await pool.execute(
+      "SELECT lecturer_id, email FROM lecturers WHERE lecturer_id = ?",
+      [lecturerId]
+    );
+    const lecturer = lecturers[0];
+    if (!lecturer) {
+      return res.status(404).json({ message: "Lecturer not found" });
+    }
+
+    // One login per lecturer.
+    const [linked] = await pool.execute(
+      "SELECT user_id FROM users WHERE lecturer_id = ? LIMIT 1",
+      [lecturerId]
+    );
+    if (linked[0]) {
+      return res.status(409).json({ message: "This lecturer already has a login account." });
+    }
+
+    const email = String(lecturer.email || "").trim().toLowerCase();
+    if (!isValidEmail(email)) {
+      return res
+        .status(400)
+        .json({ message: "This lecturer needs a valid email before a login can be enabled." });
+    }
+
+    await pool.execute(
+      `INSERT INTO users (email, password_hash, role, lecturer_id, is_active)
+       VALUES (?, NULL, 'lecturer', ?, 1)`,
+      [email, lecturerId]
+    );
+
+    res.status(201).json({
+      message: "Login enabled. The lecturer can set their password at the lecturer login.",
+      email,
+      status: "pending"
+    });
+  } catch (error) {
+    const statusCode = error.code === "ER_DUP_ENTRY" ? 409 : 500;
+    const message =
+      error.code === "ER_DUP_ENTRY"
+        ? "That email is already used by another account."
+        : "Failed to enable login";
+    res.status(statusCode).json({ message, error: error.message });
+  }
+});
+
+// Remove a lecturer's login account (admin-only). Only removes 'lecturer' logins,
+// never an admin account.
+app.delete("/api/lecturers/:lecturerId/account", async (req, res) => {
+  const lecturerId = Number(req.params.lecturerId);
+
+  if (!Number.isInteger(lecturerId) || lecturerId <= 0) {
+    return res.status(400).json({ message: "lecturerId must be a valid positive integer" });
+  }
+
+  try {
+    const [result] = await pool.execute(
+      "DELETE FROM users WHERE lecturer_id = ? AND role = 'lecturer'",
+      [lecturerId]
+    );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: "No lecturer login account found to remove." });
+    }
+    res.json({ message: "Login account removed.", lecturer_id: lecturerId });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to remove login account", error: error.message });
+  }
+});
+
+// Reset a lecturer's password back to pending (admin-only). They set a new one at
+// the lecturer login. Only affects 'lecturer' logins.
+app.post("/api/lecturers/:lecturerId/account/reset", async (req, res) => {
+  const lecturerId = Number(req.params.lecturerId);
+
+  if (!Number.isInteger(lecturerId) || lecturerId <= 0) {
+    return res.status(400).json({ message: "lecturerId must be a valid positive integer" });
+  }
+
+  try {
+    const [result] = await pool.execute(
+      "UPDATE users SET password_hash = NULL WHERE lecturer_id = ? AND role = 'lecturer'",
+      [lecturerId]
+    );
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ message: "No lecturer login account found to reset." });
+    }
+    res.json({
+      message: "Password reset. The lecturer can set a new password at the lecturer login.",
+      lecturer_id: lecturerId
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to reset password", error: error.message });
   }
 });
 
@@ -1061,6 +1865,18 @@ app.post("/api/performance", async (req, res) => {
   }
 
   try {
+    // Lecturers may only record scores for students in courses they teach.
+    if (req.user.role === "lecturer") {
+      const [[enrollment]] = await pool.execute(
+        "SELECT course_id FROM enrollments WHERE enrollment_id = ?",
+        [payload.enrollment_id]
+      );
+      if (!enrollment) {
+        return res.status(404).json({ message: "Enrollment not found" });
+      }
+      if (await assertLecturerOwnsCourse(req, res, enrollment.course_id)) return;
+    }
+
     const [result] = await pool.execute(
       `
         INSERT INTO student_course_performance
@@ -1105,6 +1921,8 @@ app.post("/api/performance/check-bulk-score", async (req, res) => {
   const capped = admissionNos.slice(0, 500);
 
   try {
+    if (await assertLecturerOwnsCourse(req, res, course_id)) return;
+
     const placeholders = capped.map(() => "?").join(", ");
     const [students] = await pool.execute(
       `SELECT student_id, admission_no, first_name, last_name, grade_level, section
@@ -1183,6 +2001,13 @@ app.post("/api/performance/bulk-score", async (req, res) => {
 
   if (rows.length > 500) {
     return res.status(400).json({ message: "Maximum 500 rows per batch" });
+  }
+
+  // Lecturers may only push bulk scores for a course they teach.
+  try {
+    if (await assertLecturerOwnsCourse(req, res, course_id)) return;
+  } catch (error) {
+    return res.status(500).json({ message: "Failed to verify course access", error: error.message });
   }
 
   const updated = [];
@@ -1329,6 +2154,8 @@ app.put("/api/performance/:performanceId", async (req, res) => {
       return res.status(404).json({ message: "Performance record not found" });
     }
 
+    if (await assertLecturerOwnsCourse(req, res, existingPerformance.course_id)) return;
+
     await pool.execute(
       `
         UPDATE student_course_performance
@@ -1380,6 +2207,8 @@ app.post("/api/predictions/:performanceId", async (req, res) => {
       return res.status(404).json({ message: "Performance record not found" });
     }
 
+    if (await assertLecturerOwnsCourse(req, res, performance.course_id)) return;
+
     const prediction = await requestPredictionForPerformance(performance);
     await savePrediction(performanceId, prediction);
 
@@ -1409,6 +2238,102 @@ app.post("/api/predictions/:performanceId", async (req, res) => {
       message: "Failed to generate prediction",
       error: error.message
     });
+  }
+});
+
+app.post("/api/alerts/bulk-send-high-risk", async (req, res) => {
+  const { year = null, term = null, force = false } = req.body ?? {};
+
+  try {
+    const [studentIdRows] = await pool.execute(
+      `SELECT DISTINCT s.student_id
+       FROM students s
+       INNER JOIN enrollments e ON e.student_id = s.student_id
+       INNER JOIN student_course_performance p ON p.enrollment_id = e.enrollment_id
+       INNER JOIN predictions pr ON pr.performance_id = p.performance_id
+       INNER JOIN academic_terms t ON e.term_id = t.term_id
+       WHERE pr.predicted_risk_label = 'High'
+         AND (? IS NULL OR t.academic_year = ?)
+         AND (? IS NULL OR t.term_id = ?)`,
+      [year, year, term, term]
+    );
+
+    const summary = { sent: [], skipped: [], failed: [] };
+
+    for (const { student_id } of studentIdRows) {
+      const student = await fetchStudentById(student_id);
+      if (!student) continue;
+
+      const studentLabel = {
+        student_id,
+        admission_no: student.admission_no,
+        student_name: `${student.first_name ?? ""} ${student.last_name ?? ""}`.trim(),
+        email: student.email || null
+      };
+
+      if (!isValidEmail(student.email)) {
+        summary.skipped.push({ ...studentLabel, reason: "missing_email" });
+        continue;
+      }
+
+      let highRiskCourses = await fetchHighRiskCoursesForStudent(student_id);
+      if (year) {
+        highRiskCourses = highRiskCourses.filter((c) => c.academic_year === year);
+      }
+      if (term) {
+        highRiskCourses = highRiskCourses.filter((c) => String(c.term_id) === String(term));
+      }
+
+      if (highRiskCourses.length === 0) {
+        summary.skipped.push({ ...studentLabel, reason: "no_high_risk_courses" });
+        continue;
+      }
+
+      const result = await sendHighRiskAlert({
+        student,
+        highRiskCourses,
+        force: Boolean(force)
+      });
+
+      if (result.ok) {
+        summary.sent.push(studentLabel);
+      } else if (result.skipped) {
+        summary.skipped.push({ ...studentLabel, reason: result.reason });
+      } else {
+        summary.failed.push({ ...studentLabel, reason: result.reason, error: result.error });
+      }
+    }
+
+    res.json({
+      total_candidates: studentIdRows.length,
+      sent_count: summary.sent.length,
+      skipped_count: summary.skipped.length,
+      failed_count: summary.failed.length,
+      ...summary
+    });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to send bulk high-risk alerts", error: error.message });
+  }
+});
+
+app.get("/api/students/:studentId/high-risk-subjects", async (req, res) => {
+  const studentId = Number(req.params.studentId);
+  if (!Number.isInteger(studentId) || studentId <= 0) {
+    return res.status(400).json({ message: "studentId must be a valid positive integer" });
+  }
+
+  try {
+    const student = await fetchStudentById(studentId);
+    if (!student) {
+      return res.status(404).json({ message: "Student not found" });
+    }
+
+    const highRiskCourses = await fetchHighRiskCoursesForStudent(studentId);
+    const lastAlertSentAt = await getLastAlertSentAt(studentId);
+
+    res.json({ student, highRiskCourses, lastAlertSentAt });
+  } catch (error) {
+    res.status(500).json({ message: "Failed to fetch high-risk subjects", error: error.message });
   }
 });
 

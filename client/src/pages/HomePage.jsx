@@ -31,6 +31,21 @@ function DashboardIcon() {
   );
 }
 
+function LecturerIcon() {
+  return (
+    <svg aria-hidden="true" className="home-action-icon" viewBox="0 0 24 24">
+      <path
+        d="M12 3 3 7l9 4 9-4-9-4Zm-6 6v5c0 1.7 2.7 3 6 3s6-1.3 6-3V9m4-1v6"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.8"
+      />
+    </svg>
+  );
+}
+
 function CourseIcon() {
   return (
     <svg aria-hidden="true" className="home-action-icon" viewBox="0 0 24 24">
@@ -76,6 +91,30 @@ function ArrowIcon() {
   );
 }
 
+function WaveIcon() {
+  return (
+    <svg aria-hidden="true" className="home-hero-wave" viewBox="0 0 32 32">
+      <path
+        d="M14 4c-1.4 0-2.4 1-2.4 2.3v6.7M11.6 9.5C10.2 9.5 9 10.6 9 12v5.5M9 14c-1.4 0-2.5 1.1-2.5 2.4v3.4c0 5 4 8.7 9 8.7s8-3.5 9-8L26 13c0-1.4-1-2.5-2.4-2.5-1.4 0-2.5 1.1-2.5 2.4M21.2 12.6V6.7c0-1.3-1-2.4-2.4-2.4-1.4 0-2.4 1-2.4 2.4l0 6.5"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.7"
+      />
+    </svg>
+  );
+}
+
+function getGreeting() {
+  const hour = new Date().getHours();
+  if (hour < 5) return "Hello";
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  if (hour < 21) return "Good evening";
+  return "Hello";
+}
+
 const quickActions = [
   {
     title: "Students",
@@ -92,6 +131,14 @@ const quickActions = [
     to: "/dashboard",
     className: "home-action-card home-action-card--dashboard",
     Icon: DashboardIcon
+  },
+  {
+    title: "Lecturers",
+    note: "Manage teaching staff and their courses.",
+    meta: "Staff",
+    to: "/lecturers",
+    className: "home-action-card home-action-card--lecturers",
+    Icon: LecturerIcon
   },
   {
     title: "Courses",
@@ -199,132 +246,115 @@ export default function HomePage() {
   const activeCourseCount = homeState.courses.filter(
     (course) => String(course.status ?? "").toLowerCase() === "active"
   ).length;
-  const heroStats = [
+  const highRiskCount = homeState.performanceRows.filter(
+    (row) => String(row.predicted_risk_label ?? "").toLowerCase() === "high"
+  ).length;
+
+  const statsItems = [
     {
       label: "Students",
-      value: formatCount(homeState.students.length)
+      value: formatCount(homeState.students.length),
+      sub: `${formatCount(activeStudentCount)} active`,
+      Icon: StudentsIcon,
+      accent: "students"
+    },
+    {
+      label: "High risk",
+      value: formatCount(highRiskCount),
+      sub: highRiskCount > 0 ? "Needs review" : "All on track",
+      Icon: DashboardIcon,
+      accent: "dashboard"
     },
     {
       label: "Courses",
-      value: formatCount(homeState.courses.length)
-    },
-    {
-      label: "Records",
-      value: formatCount(homeState.performanceRows.length)
-    }
-  ];
-  const pulseItems = [
-    {
-      label: "Active students",
-      value: formatCount(activeStudentCount)
-      
-    },
-    {
-      label: "Active courses",
-      value: formatCount(activeCourseCount),
-      note: `${formatCount(homeState.courses.length)} total`
+      value: formatCount(homeState.courses.length),
+      sub: `${formatCount(activeCourseCount)} active`,
+      Icon: CourseIcon,
+      accent: "courses"
     },
     {
       label: "Latest term",
       value: getLatestTermLabel(homeState.terms),
-      note: homeState.terms.length ? "Current reporting period" : "No term yet"
+      sub: homeState.terms.length ? "Current period" : "Not set yet",
+      Icon: AcademicIcon,
+      accent: "terms"
     }
   ];
+
+  const statusLabel =
+    homeState.status === "loading" ? "Loading"
+    : homeState.status === "ready" ? "Live"
+    : "Setup";
+
+  const greeting = getGreeting();
 
   return (
     <main className="home-page">
       <section className="home-hero-band">
         <div className="home-hero-backdrop" />
-        <div className="home-shell home-hero-grid">
-          <div className="home-hero-copy">
-            <div className="home-eyebrow-row">
-              <span className="home-eyebrow-dot" aria-hidden="true" />
-              <p className="eyebrow home-eyebrow">Student Analysis Platform</p>
-            </div>
+        <div className="home-hero-orb" aria-hidden="true" />
+        <div className="home-shell home-hero-stack">
+          <div className="home-hero-intro">
+            
 
-            <h1 className="home-hero-heading">Student performance workspace</h1>
+            <h1 className="home-hero-heading">
+              <span className="home-hero-heading-text">{greeting}</span>
+              <WaveIcon />
+            </h1>
             <p className="home-hero-text">
-              Manage records, track performance trends, and surface at-risk students — all from one place.
+              Here&apos;pick a workspace below to get started.
             </p>
-
-            <div className="home-hero-cta-row">
-              <Link className="secondary-button home-hero-cta home-hero-cta-primary" to="/students">
-                View students
-              </Link>
-              <Link className="secondary-button home-hero-cta home-hero-cta-secondary" to="/dashboard">
-                Open analytics
-              </Link>
-            </div>
-
-            <div className="home-hero-stat-row" aria-label="System overview">
-              {heroStats.map((item) => (
-                <div className="home-hero-stat" key={item.label}>
-                  <span className="home-hero-stat-value">{item.value}</span>
-                  <span className="home-hero-stat-label">{item.label}</span>
-                </div>
-              ))}
-            </div>
           </div>
 
-          <aside className="home-hero-panel" aria-label="System pulse">
-            <div className="home-hero-panel-header">
-              <span className="home-panel-kicker">System pulse</span>
-              <span className="home-panel-status">
-                {homeState.status === "loading" ? (
-                  "Loading"
-                ) : homeState.status === "ready" ? (
-                  <>
-                    <span className="home-status-dot" aria-hidden="true" />
-                    Live
-                  </>
-                ) : (
-                  "Setup"
-                )}
-              </span>
+          <div className="home-snapshot" aria-labelledby="home-snapshot-heading">
+            <div className="home-snapshot-bar">
+              <h2 id="home-snapshot-heading">At a glance</h2>
+              <span className="home-snapshot-meta">Updated each visit</span>
             </div>
 
-            <div className="home-pulse-list">
-              {pulseItems.map((item) => (
-                <article className="home-pulse-card" key={item.label}>
-                  <span className="home-pulse-label">{item.label}</span>
-                  <strong className="home-pulse-value">{item.value}</strong>
-                  <span className="home-pulse-note">{item.note}</span>
+            <div className="home-stats-strip">
+              {statsItems.map(({ label, value, sub, Icon, accent }) => (
+                <article className={`home-stat home-stat--${accent}`} key={label}>
+                  <div className="home-stat-icon-wrap" aria-hidden="true">
+                    <Icon />
+                  </div>
+                  <div className="home-stat-text">
+                    <span className="home-stat-label">{label}</span>
+                    <strong className="home-stat-value">{value}</strong>
+                    <span className="home-stat-sub">{sub}</span>
+                  </div>
                 </article>
               ))}
             </div>
-          </aside>
-        </div>
-      </section>
-
-      <section className="home-section">
-        <div className="home-shell">
-          <div className="home-section-header">
-            <div>
-              <p className="eyebrow">Quick access</p>
-              <h2>Work areas</h2>
-              <p className="home-section-copy">Jump directly to any part of the system.</p>
-            </div>
           </div>
 
-          <div className="home-action-grid">
-            {quickActions.map(({ title, note, meta, to, className, Icon }) => (
-              <Link className={className} key={to} to={to}>
-                <div className="home-action-topline">
-                  <span className="home-action-meta">{meta}</span>
-                  <div className="home-action-icon-wrap">
-                    <Icon />
+          <div className="home-actions-block" aria-labelledby="home-actions-heading">
+            <div className="home-actions-block-header">
+              <p className="eyebrow home-actions-eyebrow">Quick access</p>
+              <h2 id="home-actions-heading">Where would you like to go?</h2>
+              <p className="home-actions-copy">Pick a workspace to begin — each card opens that area of the system.</p>
+            </div>
+
+            <div className="home-action-grid">
+              {quickActions.map(({ title, note, meta, to, className, Icon }) => (
+                <Link className={className} key={to} to={to}>
+                  <div className="home-action-topline">
+                    <span className="home-action-meta">{meta}</span>
+                    <div className="home-action-icon-wrap">
+                      <Icon />
+                    </div>
                   </div>
-                </div>
-                <div className="home-action-copy">
-                  <h3>{title}</h3>
-                  <p>{note}</p>
-                </div>
-                <span className="home-action-link">
-                  Open
-                  <ArrowIcon />
-                </span>
-              </Link>
-            ))}
+                  <div className="home-action-copy">
+                    <h3>{title}</h3>
+                    <p>{note}</p>
+                  </div>
+                  <span className="home-action-link">
+                    Open
+                    <ArrowIcon />
+                  </span>
+                </Link>
+              ))}
+            </div>
           </div>
         </div>
       </section>
